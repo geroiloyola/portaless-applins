@@ -1,0 +1,17 @@
+{
+  "name": "portaless-applins",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Official Portaless Applins catalog (portaless-applins-index/v1, Ed25519 + ML-DSA-65 hybrid signed)",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "verify:catalog": "node scripts/verify-catalog.mjs"
+  },
+  "dependencies": {
+    "@portaless/plugin-sdk": "https://github.com/geroiloyola/portaless-plugin-sdk/releases/download/v0.2.0/portaless-plugin-sdk-0.2.0.tgz"
+  }
+}

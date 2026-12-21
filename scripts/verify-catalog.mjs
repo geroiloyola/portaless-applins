@@ -1,0 +1,188 @@
+#!/usr/bin/env node
+/**
+ * Fail-closed offline verifier for the Portaless Applins Catalog.
+ * Zero dependencies outside `@portaless/plugin-sdk` and Node built-ins.
+ */
+
+import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  APPLINS_INDEX_SCHEMA,
+  canonicalJson,
+  hashPluginFiles,
+  isEngineCompatible,
+  validateManifest,
+  verifyApplinsIndexV1,
+  verifyPluginSignatureV2,
+} from "@portaless/plugin-sdk";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(__dirname, "..");
+
+const MAX_INDEX_BYTES = 512 * 1024;
+const EXPECTED_REPO_ID = "portaless-applins";
+const EXPECTED_DOWNLOAD_PREFIX = "https://geroiloyola.github.io/portaless-applins/packages/";
+const CORE_TARGET_VERSION = "2.3.0";
+
+const FORBIDDEN_SECRET_PATTERNS = [
+  ["ed25519", "PrivateKey"].join(""),
+  ["mlDsa65", "PrivateKey"].join(""),
+  ["mlDsa65", "SecretKey"].join(""),
+  ["BEGIN ", "PRIVATE KEY"].join(""),
+];
+
+function fail(message) {
+  process.stderr.write(`[verify:catalog] FAIL: ${message}\n`);
+  process.exit(1);
+}
+
+function scanTreeForSecrets(dir) {
+  const entries = readdirSync(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.name === ".git" || entry.name === "node_modules") continue;
+    const full = join(dir, entry.name);
+    const rel = relative(ROOT, full).replace(/\\/g, "/");
+    const st = lstatSync(full);
+    if (st.isSymbolicLink()) {
+      fail(`Symlink not permitted in repository tree: ${rel}`);
+    }
+    if (entry.name.endsWith(".key.json")) {
+      fail(`Private key file found in repository tree: ${rel}`);
+    }
+    if (st.isDirectory()) {
+      scanTreeForSecrets(full);
+      continue;
+    }
+    if (rel === "scripts/verify-catalog.mjs" || rel === ".gitignore") continue;
+    if (rel.endsWith(".tar.gz") || rel.endsWith(".tgz")) continue;
+
+    const text = readFileSync(full, "utf8");
+    for (const marker of FORBIDDEN_SECRET_PATTERNS) {
+      if (text.includes(marker)) {
+        fail(`Forbidden secret material marker detected in ${rel}`);
+      }
+    }
+  }
+}
+
+async function main() {
+  // 1. Secret & symlink hygiene scan
+  scanTreeForSecrets(ROOT);
+
+  // 2. Load public/publisher.json and public/index.json
+  const publisherPath = join(ROOT, "public", "publisher.json");
+  const indexPath = join(ROOT, "public", "index.json");
+
+  const indexStat = statSync(indexPath);
+  if (indexStat.size <= 0 || indexStat.size > MAX_INDEX_BYTES) {
+    fail(`public/index.json size (${indexStat.size} bytes) outside allowed 1..${MAX_INDEX_BYTES} bytes`);
+  }
+
+  const publisher = JSON.parse(readFileSync(publisherPath, "utf8"));
+  const index = JSON.parse(readFileSync(indexPath, "utf8"));
+
+  if (index.schema !== APPLINS_INDEX_SCHEMA) {
+    fail(`Unexpected index schema: ${String(index.schema)}`);
+  }
+  if (index.repoId !== EXPECTED_REPO_ID) {
+    fail(`Unexpected repoId: ${String(index.repoId)} (expected ${EXPECTED_REPO_ID})`);
+  }
+  if (typeof index.publisherDid !== "string" || !index.publisherDid.startsWith("did:key:z")) {
+    fail(`publisherDid must start with "did:key:z" (got ${String(index.publisherDid)})`);
+  }
+
+  // Consistency with public/publisher.json
+  if (
+    index.publisherDid !== publisher.did ||
+    index.kid !== publisher.kid ||
+    index.ed25519PublicKey !== publisher.ed25519PublicKey ||
+    index.mlDsa65PublicKey !== publisher.mlDsa65PublicKey
+  ) {
+    fail("public/index.json publisher metadata does not match public/publisher.json");
+  }
+
+  // 3. Cryptographic verification of index (Ed25519 + ML-DSA-65 + TOFU fingerprint)
+  const indexResult = await verifyApplinsIndexV1(index, {
+    expectedPublisherDid: publisher.did,
+    expectedFingerprint: publisher.fingerprint,
+  });
+  if (!indexResult.ok || indexResult.invalidEntries !== 0 || indexResult.validEntries < 1) {
+    fail(`verifyApplinsIndexV1 failed: ${JSON.stringify(indexResult)}`);
+  }
+
+  // 4. Per-entry artifact, signature, file hash, and manifest checks
+  for (const entry of index.applins) {
+    if ("latestVersion" in entry) {
+      fail(`Entry "${entry.id}" must use "version", not "latestVersion"`);
+    }
+    if (typeof entry.version !== "string" || !entry.version.trim()) {
+      fail(`Entry "${entry.id}" is missing "version"`);
+    }
+    if (typeof entry.downloadUrl !== "string" || !entry.downloadUrl.startsWith(EXPECTED_DOWNLOAD_PREFIX)) {
+      fail(`Entry "${entry.id}" has unexpected downloadUrl: ${String(entry.downloadUrl)}`);
+    }
+
+    const relPkgPath = entry.downloadUrl.slice(EXPECTED_DOWNLOAD_PREFIX.length);
+    if (relPkgPath.includes("..") || relPkgPath.startsWith("/")) {
+      fail(`Entry "${entry.id}" downloadUrl contains invalid path segments`);
+    }
+    const localTarballPath = join(ROOT, "public", "packages", relPkgPath);
+    const tarballStat = statSync(localTarballPath);
+    if (!tarballStat.isFile() || tarballStat.size === 0) {
+      fail(`Missing or empty tarball for "${entry.id}" at ${relPkgPath}`);
+    }
+
+    const sigPath = join(ROOT, "public", "packages", entry.id, entry.version, "plugin-signature.json");
+    const diskSig = JSON.parse(readFileSync(sigPath, "utf8"));
+    if (canonicalJson(diskSig) !== canonicalJson(entry.signature)) {
+      fail(`plugin-signature.json on disk does not match entry.signature for ${entry.id}@${entry.version}`);
+    }
+
+    const sigCheck = await verifyPluginSignatureV2(diskSig, {
+      expectedPublisherDid: publisher.did,
+      expectedFingerprint: publisher.fingerprint,
+    });
+    if (!sigCheck.ok) {
+      fail(`verifyPluginSignatureV2 failed for ${entry.id}@${entry.version}: ${sigCheck.reason}`);
+    }
+
+    const sourceDir = join(ROOT, "packages", entry.id);
+    const actualFiles = hashPluginFiles(sourceDir);
+    if (canonicalJson(actualFiles) !== canonicalJson(diskSig.files)) {
+      fail(`Signed files[].sha256 mismatch for ${entry.id}@${entry.version}`);
+    }
+
+    const manifestPath = join(sourceDir, "manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    const validation = validateManifest(manifest);
+    if (!validation.valid) {
+      fail(`validateManifest failed for ${entry.id}: ${validation.errors.join("; ")}`);
+    }
+    if (!isEngineCompatible(manifest.engines?.portaless, CORE_TARGET_VERSION)) {
+      fail(
+        `manifest.engines.portaless (${String(manifest.engines?.portaless)}) is not compatible with Portaless ${CORE_TARGET_VERSION}`
+      );
+    }
+  }
+
+  process.stdout.write(
+    `${JSON.stringify(
+      {
+        ok: true,
+        repoId: index.repoId,
+        publisherDid: publisher.did,
+        kid: publisher.kid,
+        fingerprint: publisher.fingerprint,
+        indexBytes: indexStat.size,
+        validEntries: indexResult.validEntries,
+      },
+      null,
+      2
+    )}\n`
+  );
+}
+
+main().catch((err) => {
+  fail(err instanceof Error ? err.message : String(err));
+});

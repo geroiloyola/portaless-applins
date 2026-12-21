@@ -1,0 +1,12 @@
+# Private key material & secrets (NEVER commit)
+*.key.json
+*private*
+.env
+.env.*
+*.pem
+*.key
+
+# Dependencies & workspace artifacts
+node_modules/
+*.url.json
+.DS_Store

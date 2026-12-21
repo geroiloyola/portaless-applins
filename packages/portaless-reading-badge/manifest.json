@@ -1,0 +1,21 @@
+{
+  "id": "portaless-reading-badge",
+  "name": "Portaless Reading Badge",
+  "version": "1.0.0",
+  "entry": "index.js",
+  "runtime": "javascript",
+  "engines": {
+    "portaless": ">=1.3.0"
+  },
+  "trustTier": "verified",
+  "publisher": {
+    "name": "Portaless Official",
+    "did": "did:key:z6MkhbYyH6U1tGsHieGguwiZ9pxmpNGg3AYPmK7rcHbEaiv3"
+  },
+  "requestedCapabilities": [
+    {
+      "id": "content:read",
+      "reason": "Read post metadata to compute deterministic reading-time badges without network egress."
+    }
+  ]
+}
