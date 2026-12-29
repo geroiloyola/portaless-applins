@@ -1,0 +1,27 @@
+{
+  "id": "portaless-plugin-forms",
+  "name": "@portaless/plugin-forms",
+  "version": "0.1.0",
+  "entry": "dist/plugin-entry.js",
+  "runtime": "javascript",
+  "description": "Bandeja de Formularios oficial para Portaless: validación estricta, anti-spam sin CAPTCHA, exportación CSV segura y contrato HTML compatible con CSP A-07.",
+  "engines": {
+    "portaless": ">=1.3.0"
+  },
+  "trustTier": "official",
+  "publisher": {
+    "name": "Portaless Official",
+    "did": "did:key:z6MknibY3iSEvSVBheenayX18xrx2zvQrEM67XL5XP1TV1Ew",
+    "url": "https://github.com/geroiloyola/portaless-applins"
+  },
+  "requestedCapabilities": [
+    {
+      "id": "storage:read",
+      "reason": "Leer los envíos de formularios guardados en el almacenamiento aislado del plugin."
+    },
+    {
+      "id": "storage:write",
+      "reason": "Guardar nuevos envíos de formularios, actualizar su estado y moderar la bandeja."
+    }
+  ]
+}
