@@ -61,6 +61,21 @@ h2 {
   padding: 1.5rem;
 }
 
+.card + .card {
+  margin-top: 1.25rem;
+}
+
+.applin + .applin {
+  margin-top: 1.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.applin h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+
 .meta-list {
   margin: 0;
 }

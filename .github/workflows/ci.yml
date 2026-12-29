@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install root dependencies (locked)
+        run: npm ci --no-audit --no-fund
+
+      - name: Install package dev dependencies (locked)
+        run: npm ci --no-audit --no-fund --prefix packages/portaless-plugin-forms
+
+      - name: Unit tests — packages/portaless-plugin-forms
+        run: npm test --prefix packages/portaless-plugin-forms
+
+      - name: Verify Applins catalog & signatures (fail-closed)
+        run: npm run verify:catalog
+
+      - name: Verify signed index with TOFU fingerprint
+        run: |
+          npx portaless-applins verify \
+            --file public/index.json \
+            --fingerprint sha256:ff3246f5c915f6f15440f113456025df38057b9ee3f3b22b4074e424dc452e1f
+
+      - name: Fail-closed size & MIT LICENSE checks
+        run: |
+          node -e '
+            const fs = require("fs");
+            const st = fs.statSync("public/index.json");
+            if (st.size <= 0 || st.size > 512 * 1024) {
+              console.error("public/index.json size out of bounds:", st.size);
+              process.exit(1);
+            }
+            for (const p of [
+              "LICENSE",
+              "packages/portaless-reading-badge/LICENSE",
+              "packages/portaless-plugin-forms/LICENSE",
+            ]) {
+              if (!fs.existsSync(p)) {
+                console.error("Missing LICENSE:", p);
+                process.exit(1);
+              }
+              const t = fs.readFileSync(p, "utf8");
+              if (!t.includes("MIT License") || /AGPL/i.test(t)) {
+                console.error("LICENSE is not canonical MIT:", p);
+                process.exit(1);
+              }
+            }
+            for (const p of ["package.json", "packages/portaless-plugin-forms/package.json"]) {
+              const j = JSON.parse(fs.readFileSync(p, "utf8"));
+              if (j.license !== "MIT") {
+                console.error("package.json license != MIT:", p, j.license);
+                process.exit(1);
+              }
+            }
+            console.log("size + MIT LICENSE checks OK");
+          '
