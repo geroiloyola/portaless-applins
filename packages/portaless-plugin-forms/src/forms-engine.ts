@@ -443,3 +443,375 @@ export function renderFormContract(options: FormContractOptions): string {
     .filter(Boolean)
     .join("\n");
 }
+
+// ---------------------------------------------------------------------------
+// portaless-ui/v1 declarative surfaces (v0.3.0 SDK contract)
+//
+// Pure JSON constructors — no HTML, no CSS, no external imports. The bundle
+// stays self-contained for isolated-vm. Validation against the normative
+// contract happens in tests via `@portaless/plugin-sdk/ui` validateUiSurface.
+// ---------------------------------------------------------------------------
+
+export type FormsUiLocale = "en" | "es" | "zh" | "pt";
+export type FormsUiLocalizedText = string | Partial<Record<FormsUiLocale, string>>;
+
+export interface FormsUiFieldSchema {
+  name: string;
+  type: "text" | "email" | "textarea" | "select" | "checkbox" | "number" | "hidden";
+  label: FormsUiLocalizedText;
+  required?: boolean;
+  maxLength?: number;
+  placeholder?: FormsUiLocalizedText;
+  honeypot?: boolean;
+}
+
+export interface FormsUiActionItem {
+  label: FormsUiLocalizedText;
+  variant?: "primary" | "ghost" | "danger";
+  actionId?: string;
+  href?: string;
+}
+
+export type FormsUiBlock =
+  | {
+      type: "heading";
+      level: 2 | 3;
+      text: FormsUiLocalizedText;
+      subtitle?: FormsUiLocalizedText;
+      tier?: string;
+    }
+  | {
+      type: "form";
+      formId: string;
+      action?: string;
+      fields: FormsUiFieldSchema[];
+      submitLabel: FormsUiLocalizedText;
+      honeypotField?: string;
+      tier?: string;
+    }
+  | {
+      type: "metrics";
+      items: Array<{
+        label: FormsUiLocalizedText;
+        value: string;
+        unit?: string;
+        tone?: string;
+      }>;
+      tier?: string;
+    }
+  | {
+      type: "empty";
+      title: FormsUiLocalizedText;
+      body: FormsUiLocalizedText;
+      tier?: string;
+    }
+  | {
+      type: "table";
+      caption?: FormsUiLocalizedText;
+      columns: Array<{ key: string; label: FormsUiLocalizedText; numeric?: boolean }>;
+      rows: Array<Record<string, string | number | boolean | null>>;
+      rowActions?: FormsUiActionItem[];
+      tier?: string;
+    }
+  | {
+      type: "keyValue";
+      items: Array<{ label: FormsUiLocalizedText; value: string; mono?: boolean }>;
+      tier?: string;
+    }
+  | {
+      type: "disclosure";
+      summary: FormsUiLocalizedText;
+      blocks: FormsUiBlock[];
+      defaultOpen?: boolean;
+      tier?: string;
+    };
+
+export interface FormsUiSurface {
+  schema: "portaless-ui/v1";
+  surface: "admin" | "slot";
+  slot?: string;
+  pluginId?: string;
+  title?: FormsUiLocalizedText;
+  blocks: FormsUiBlock[];
+}
+
+export interface FormsInboxSummary {
+  total: number;
+  pending: number;
+  approved: number;
+  spam: number;
+}
+
+/** Localized text in the 4 contract locales (en, es, zh, pt). */
+function L(en: string, es: string, zh: string, pt: string): FormsUiLocalizedText {
+  return { en, es, zh, pt };
+}
+
+/** portaless-ui/v1 short-text limit for labels/titles (SDK UI_LIMITS). */
+const UI_SHORT_TEXT_MAX = 160;
+/** portaless-ui/v1 max string length (SDK UI_LIMITS.maxStringLength). */
+const UI_STRING_MAX = 1000;
+/** portaless-ui/v1 max table rows (SDK UI_LIMITS.maxTableRows). */
+const UI_MAX_TABLE_ROWS = 100;
+
+const FORBIDDEN_UI_ACTION_SCHEMES = ["http:", "javascript:", "data:", "vbscript:", "file:", "blob:"];
+
+/**
+ * Local pure mirror of the SDK `isSafeUiHref` rule for form `action` URLs:
+ * https:// without credentials, or a single-/ relative path. No `new URL`
+ * (not guaranteed inside the isolated-vm sandbox); string checks only.
+ */
+export function isSafeFormsUiAction(value: unknown): value is string {
+  if (typeof value !== "string" || value.length === 0) return false;
+  // Control chars, spaces and backslashes are never allowed.
+  if (/[\u0000-\u0020\u007f-\u009f\\]/.test(value)) return false;
+  const lower = value.toLowerCase();
+  for (const scheme of FORBIDDEN_UI_ACTION_SCHEMES) {
+    if (lower.startsWith(scheme)) return false;
+  }
+  if (value.startsWith("/")) {
+    // Single-/ relative path; reject protocol-relative //evil.com.
+    return !value.startsWith("//");
+  }
+  if (!lower.startsWith("https://")) return false;
+  const authority = value.slice("https://".length).split(/[/?#]/)[0];
+  if (!authority || authority.includes("@")) return false; // no user:pass@
+  return /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(authority);
+}
+
+/** Defensive table-cell normalizer: no control chars, bounded length. */
+function uiCell(value: unknown): string {
+  const text = stripControlChars(typeof value === "string" ? value : String(value ?? ""));
+  return text.slice(0, UI_STRING_MAX);
+}
+
+/**
+ * Builds the public `portaless-ui/v1` surface (slot `post.footer`) for a form,
+ * mapping `FormContractOptions`. Emits a single declarative `form` block with
+ * localized labels in en/es/zh/pt. Never uses `actionId` (forbidden in slot
+ * surfaces); `action` must be https:// or a single-/ relative path.
+ *
+ * Honeypot note: `_hp` is not a valid portaless-ui/v1 identifier (identifiers
+ * must start with [a-z0-9]), so the declarative surface uses the `website`
+ * honeypot field — `evaluateSpamSignals` treats `website` and `_hp`
+ * identically (honeypot_triggered + silentAccept), so anti-spam behavior is
+ * preserved. `startedAtMs` is likewise not representable (camelCase), so the
+ * declarative form relies on honeypot + link analysis; hosts may still append
+ * timing out-of-band.
+ */
+export function buildPublicFormUiSurface(options: FormContractOptions): FormsUiSurface {
+  const formId = stripControlChars(options.formId).trim();
+  if (!formId || !KEBAB_CASE_RE.test(formId)) {
+    throw new Error('buildPublicFormUiSurface requiere un "formId" válido en kebab-case.');
+  }
+  const action = stripControlChars(options.action).trim();
+  if (!isSafeFormsUiAction(action)) {
+    throw new Error('buildPublicFormUiSurface requiere un "action" https:// o ruta relativa segura.');
+  }
+
+  const includeSubject = options.includeSubject ?? true;
+  const rawSubmitLabel = options.submitLabel?.trim() || "";
+  const submitLabel: FormsUiLocalizedText = rawSubmitLabel
+    ? rawSubmitLabel.slice(0, UI_SHORT_TEXT_MAX)
+    : L("Send", "Enviar", "发送", "Enviar");
+
+  const fields: FormsUiFieldSchema[] = [
+    {
+      name: "name",
+      type: "text",
+      label: L("Name", "Nombre", "姓名", "Nome"),
+      required: true,
+      maxLength: MAX_NAME_LEN,
+    },
+    {
+      name: "email",
+      type: "email",
+      label: L("Email", "Correo electrónico", "电子邮箱", "E-mail"),
+      required: true,
+      maxLength: MAX_EMAIL_LEN,
+    },
+  ];
+  if (includeSubject) {
+    fields.push({
+      name: "subject",
+      type: "text",
+      label: L("Subject", "Asunto", "主题", "Assunto"),
+      maxLength: MAX_SUBJECT_LEN,
+    });
+  }
+  fields.push({
+    name: "message",
+    type: "textarea",
+    label: L("Message", "Mensaje", "留言", "Mensagem"),
+    required: true,
+    // The declarative contract caps field maxLength at 1000 (SDK limit).
+    maxLength: Math.min(MAX_MESSAGE_LEN, UI_STRING_MAX),
+  });
+  fields.push({
+    name: "website",
+    type: "hidden",
+    label: L(
+      "Leave this field empty",
+      "No completar este campo",
+      "请勿填写此字段",
+      "Não preencha este campo"
+    ),
+    honeypot: true,
+  });
+
+  return {
+    schema: "portaless-ui/v1",
+    surface: "slot",
+    slot: "post.footer",
+    pluginId: "portaless-plugin-forms",
+    blocks: [
+      {
+        type: "form",
+        formId,
+        action,
+        fields,
+        submitLabel,
+        honeypotField: "website",
+      },
+    ],
+  };
+}
+
+/** Computes inbox metrics. `pending` = unread, `approved` = read + archived. */
+export function computeInboxSummary(
+  submissions: readonly NormalizedSubmission[]
+): FormsInboxSummary {
+  let pending = 0;
+  let approved = 0;
+  let spam = 0;
+  for (const s of submissions) {
+    if (s.status === "unread") pending += 1;
+    else if (s.status === "spam") spam += 1;
+    else approved += 1;
+  }
+  return { total: submissions.length, pending, approved, spam };
+}
+
+/**
+ * Builds the admin `portaless-ui/v1` surface for /admin/plugins/portaless-plugin-forms:
+ * localized heading, metrics (total/pending/approved/spam), a serene `empty`
+ * block when there are no submissions, or a bounded `table` (max 6 columns /
+ * 100 rows) with symbolic rowActions plus a tier "pro" `disclosure` with
+ * anti-spam keyValue metadata.
+ */
+export function buildAdminInboxUiSurface(
+  submissions: readonly NormalizedSubmission[],
+  summary?: FormsInboxSummary,
+  options?: { limit?: number }
+): FormsUiSurface {
+  const stats = summary ?? computeInboxSummary(submissions);
+  const rawLimit = options?.limit;
+  const limit =
+    typeof rawLimit === "number" && Number.isFinite(rawLimit)
+      ? Math.min(UI_MAX_TABLE_ROWS, Math.max(1, Math.floor(rawLimit)))
+      : 50;
+  const shown = submissions.slice(0, limit);
+
+  const blocks: FormsUiBlock[] = [
+    {
+      type: "heading",
+      level: 2,
+      text: L("Forms inbox", "Bandeja de formularios", "表单收件箱", "Caixa de formulários"),
+    },
+    {
+      type: "metrics",
+      items: [
+        { label: L("Total", "Total", "总数", "Total"), value: String(stats.total), tone: "neutral" },
+        { label: L("Pending", "Pendientes", "待处理", "Pendentes"), value: String(stats.pending), tone: "warn" },
+        { label: L("Approved", "Aprobados", "已批准", "Aprovados"), value: String(stats.approved), tone: "ok" },
+        { label: L("Spam", "Spam", "垃圾邮件", "Spam"), value: String(stats.spam), tone: "err" },
+      ],
+    },
+  ];
+
+  if (submissions.length === 0) {
+    blocks.push({
+      type: "empty",
+      title: L("No submissions yet", "Aún no hay envíos", "暂无提交", "Ainda sem envios"),
+      body: L(
+        "New form submissions will appear here.",
+        "Los nuevos envíos de formularios aparecerán aquí.",
+        "新的表单提交将显示在这里。",
+        "Novos envios de formulários aparecerão aqui."
+      ),
+    });
+  } else {
+    const totalSignals = submissions.reduce(
+      (n, s) => n + (Array.isArray(s.spamSignals) ? s.spamSignals.length : 0),
+      0
+    );
+    blocks.push({
+      type: "table",
+      caption: L("Recent submissions", "Envíos recientes", "最近提交", "Envios recentes"),
+      columns: [
+        { key: "name", label: L("Name", "Nombre", "姓名", "Nome") },
+        { key: "email", label: L("Email", "Correo", "电子邮箱", "E-mail") },
+        { key: "subject", label: L("Subject", "Asunto", "主题", "Assunto") },
+        { key: "status", label: L("Status", "Estado", "状态", "Estado") },
+        { key: "received", label: L("Received", "Recibido", "收到", "Recebido") },
+      ],
+      rows: shown.map((s) => ({
+        name: uiCell(s.name),
+        email: uiCell(s.email),
+        subject: uiCell(s.subject) || "—",
+        status: uiCell(s.status),
+        received: uiCell(s.createdAt),
+      })),
+      rowActions: [
+        {
+          label: L("Approve", "Aprobar", "批准", "Aprovar"),
+          variant: "primary",
+          actionId: "approve-submission",
+        },
+        {
+          label: L("Mark as spam", "Marcar como spam", "标记为垃圾邮件", "Marcar como spam"),
+          variant: "ghost",
+          actionId: "mark-spam",
+        },
+        {
+          label: L("Delete", "Eliminar", "删除", "Eliminar"),
+          variant: "danger",
+          actionId: "delete-submission",
+        },
+      ],
+    });
+    blocks.push({
+      type: "disclosure",
+      summary: L("Anti-spam details", "Detalles anti-spam", "反垃圾邮件详情", "Detalhes anti-spam"),
+      tier: "pro",
+      blocks: [
+        {
+          type: "keyValue",
+          items: [
+            {
+              label: L("UI schema", "Esquema UI", "UI 模式", "Esquema de UI"),
+              value: "portaless-ui/v1",
+              mono: true,
+            },
+            {
+              label: L("Anti-spam signals", "Señales anti-spam", "反垃圾邮件信号", "Sinais anti-spam"),
+              value: String(totalSignals),
+            },
+            {
+              label: L("Shown", "Mostrados", "已显示", "Mostrados"),
+              value: `${shown.length} / ${submissions.length}`,
+            },
+          ],
+        },
+      ],
+    });
+  }
+
+  return {
+    schema: "portaless-ui/v1",
+    surface: "admin",
+    pluginId: "portaless-plugin-forms",
+    title: L("Forms inbox", "Bandeja de formularios", "表单收件箱", "Caixa de formulários"),
+    blocks,
+  };
+}

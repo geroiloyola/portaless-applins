@@ -1,0 +1,34 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+import { validateManifest } from "@portaless/plugin-sdk";
+
+function loadManifest(rel) {
+  return JSON.parse(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8"));
+}
+
+test("validateManifest del SDK v0.3.0 pasa en verde para portaless-reading-badge", () => {
+  const manifest = loadManifest("../packages/portaless-reading-badge/manifest.json");
+  const res = validateManifest(manifest);
+  assert.deepEqual(res.errors, []);
+  assert.equal(res.valid, true);
+  // contenido mínimo de capabilities intacto: solo content:read
+  assert.deepEqual(
+    manifest.requestedCapabilities.map((c) => c.id),
+    ["content:read"]
+  );
+});
+
+test("validateManifest del SDK v0.3.0 pasa en verde para portaless-plugin-forms", () => {
+  const manifest = loadManifest("../packages/portaless-plugin-forms/manifest.json");
+  const res = validateManifest(manifest);
+  assert.deepEqual(res.errors, []);
+  assert.equal(res.valid, true);
+  // capacidades mínimas intactas: storage:read + storage:write, sin permisos nuevos
+  assert.deepEqual(
+    manifest.requestedCapabilities.map((c) => c.id),
+    ["storage:read", "storage:write"]
+  );
+});

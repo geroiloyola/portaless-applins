@@ -40,11 +40,33 @@ export function computeReadingBadge(input = {}) {
         ? `阅读约 ${minutes} 分钟`
         : `${minutes} min read`;
 
+  // portaless-ui/v1 declarative surface (slot post.meta). Pure JSON, no
+  // imports: runs inside the sandbox with only the injected globals.
+  const ui = {
+    schema: "portaless-ui/v1",
+    surface: "slot",
+    slot: "post.meta",
+    pluginId: "portaless-reading-badge",
+    blocks: [
+      {
+        type: "badge",
+        tone: "neutral",
+        label: {
+          en: `${minutes} min read`,
+          es: `${minutes} min de lectura`,
+          zh: `阅读约 ${minutes} 分钟`,
+          pt: `${minutes} min de leitura`,
+        },
+      },
+    ],
+  };
+
   return {
     words,
     minutes,
     wordsPerMinute: wpm,
     badge: label,
+    ui,
   };
 }
 
