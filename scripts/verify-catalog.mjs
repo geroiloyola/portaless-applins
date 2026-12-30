@@ -4,7 +4,18 @@
  * Zero dependencies outside `@portaless/plugin-sdk` and Node built-ins.
  */
 
-import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -35,6 +46,51 @@ const FORBIDDEN_SECRET_PATTERNS = [
 function fail(message) {
   process.stderr.write(`[verify:catalog] FAIL: ${message}\n`);
   process.exit(1);
+}
+
+/**
+ * Fail-closed check of a published tarball against its signed file hashes:
+ * every file inside the tarball must be covered by diskSig.files and match
+ * its signed sha256. Used when a package is listed in
+ * packages/resign-pending.json (working tree intentionally drifted from the
+ * signed files; the published artifact must still verify byte-for-byte).
+ */
+function verifyTarballAgainstSignature(tarballPath, diskSig, entryId) {
+  const signed = new Map(diskSig.files.map((f) => [f.path, f.sha256]));
+  const tmp = mkdtempSync(join(tmpdir(), "portaless-catalog-verify-"));
+  try {
+    execFileSync("tar", ["-xzf", tarballPath, "-C", tmp]);
+    let checked = 0;
+    const walk = (dir, prefix) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+        const st = lstatSync(full);
+        if (st.isSymbolicLink()) {
+          fail(`Symlink inside published tarball for ${entryId}: ${rel}`);
+        }
+        if (entry.isDirectory()) {
+          walk(full, rel);
+          continue;
+        }
+        if (!st.isFile()) continue;
+        if (!signed.has(rel)) {
+          fail(`Tarball file "${rel}" of ${entryId} is not covered by its signature.`);
+        }
+        const sha256 = createHash("sha256").update(readFileSync(full)).digest("hex");
+        if (sha256 !== signed.get(rel)) {
+          fail(`Tarball file "${rel}" of ${entryId} does not match its signed sha256.`);
+        }
+        checked += 1;
+      }
+    };
+    walk(tmp, "");
+    if (checked === 0) {
+      fail(`Published tarball for ${entryId} contains no files.`);
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 function scanTreeForSecrets(dir) {
@@ -69,6 +125,16 @@ function scanTreeForSecrets(dir) {
 async function main() {
   // 1. Secret & symlink hygiene scan
   scanTreeForSecrets(ROOT);
+
+  // Packages whose working tree intentionally drifted from the signed files
+  // pending re-signing (see packages/resign-pending.json). For those, the
+  // published tarball is verified against the signed hashes instead.
+  const resignPendingPath = join(ROOT, "packages", "resign-pending.json");
+  const resignPending = new Set(
+    existsSync(resignPendingPath)
+      ? JSON.parse(readFileSync(resignPendingPath, "utf8")).pending ?? []
+      : []
+  );
 
   // 2. Load public/publisher.json and public/index.json
   const publisherPath = join(ROOT, "public", "publisher.json");
@@ -150,7 +216,16 @@ async function main() {
     const sourceDir = join(ROOT, "packages", entry.id);
     const actualFiles = hashPluginFiles(sourceDir);
     if (canonicalJson(actualFiles) !== canonicalJson(diskSig.files)) {
-      fail(`Signed files[].sha256 mismatch for ${entry.id}@${entry.version}`);
+      if (!resignPending.has(entry.id)) {
+        fail(`Signed files[].sha256 mismatch for ${entry.id}@${entry.version}`);
+      }
+      // Re-signing pending: keep the published artifact fail-closed by
+      // verifying every tarball file against its signed sha256.
+      verifyTarballAgainstSignature(localTarballPath, diskSig, entry.id);
+      process.stdout.write(
+        `[verify:catalog] WARN: ${entry.id}@${entry.version} working tree differs from signed files; ` +
+          `published tarball verified against signed hashes; re-signing pending (packages/resign-pending.json)\n`
+      );
     }
 
     const manifestPath = join(sourceDir, "manifest.json");

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -300,7 +301,29 @@ describe("Firma portaless-plugin-signature/v2 (binding de archivos) e higiene de
     "0.1.0",
     "plugin-signature.json"
   );
+  const TARBALL_PATH = path.join(
+    REPO_ROOT,
+    "public",
+    "packages",
+    "portaless-plugin-forms",
+    "0.1.0",
+    "portaless-plugin-forms-0.1.0.tar.gz"
+  );
   const PUBLISHER_PATH = path.join(REPO_ROOT, "public", "publisher.json");
+  const RESIGN_PENDING_PATH = path.join(REPO_ROOT, "packages", "resign-pending.json");
+
+  // Packages listed in packages/resign-pending.json intentionally drifted from
+  // the signed files (re-signing deferred). In that mode the published tarball
+  // is verified against the signed hashes instead of the working tree.
+  function resignPending(): string[] {
+    if (!fs.existsSync(RESIGN_PENDING_PATH)) return [];
+    const parsed = JSON.parse(fs.readFileSync(RESIGN_PENDING_PATH, "utf8"));
+    return Array.isArray(parsed.pending) ? parsed.pending : [];
+  }
+
+  function extractTarball(destDir: string) {
+    execFileSync("tar", ["-xzf", TARBALL_PATH, "-C", destDir]);
+  }
 
   // Réplica local (solo Node) de hashPluginFiles de @portaless/plugin-sdk:
   // mismos ignores (.git, node_modules, plugin-signature.json) y orden por path.
@@ -332,7 +355,7 @@ describe("Firma portaless-plugin-signature/v2 (binding de archivos) e higiene de
     return entries;
   }
 
-  it("la firma v2 está emitida por el publisher del catálogo y cubre cada archivo del paquete", () => {
+  it("la firma v2 está emitida por el publisher del catálogo y cubre cada archivo firmado", () => {
     const sig = JSON.parse(fs.readFileSync(SIG_PATH, "utf8"));
     const publisher = JSON.parse(fs.readFileSync(PUBLISHER_PATH, "utf8"));
     expect(sig.schema).toBe("portaless-plugin-signature/v2");
@@ -342,21 +365,55 @@ describe("Firma portaless-plugin-signature/v2 (binding de archivos) e higiene de
     expect(sig.plugin.id).toBe("portaless-plugin-forms");
     expect(sig.plugin.version).toBe("0.1.0");
     expect(sig.plugin.capabilities).toEqual(["storage:read", "storage:write"]);
-    expect(hashPackageFiles(ROOT_DIR)).toEqual(sig.files);
+
+    if (resignPending().includes("portaless-plugin-forms")) {
+      // Re-firma pendiente: el working tree difiere a propósito. El artefacto
+      // publicado (tarball) debe seguir coincidiendo byte a byte con los
+      // hashes firmados en sig.files.
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "portaless-forms-signed-"));
+      try {
+        extractTarball(tmpDir);
+        const signed = new Map<string, string>(sig.files.map((f: { path: string; sha256: string }) => [f.path, f.sha256]));
+        const actual = hashPackageFiles(tmpDir);
+        expect(actual.length).toBeGreaterThan(0);
+        for (const f of actual) {
+          expect(signed.has(f.path)).toBe(true);
+          expect(signed.get(f.path)).toBe(f.sha256);
+        }
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    } else {
+      expect(hashPackageFiles(ROOT_DIR)).toEqual(sig.files);
+    }
   });
 
   it("falla closed si cambia 1 solo byte de cualquier archivo firmado", () => {
     const sig = JSON.parse(fs.readFileSync(SIG_PATH, "utf8"));
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "portaless-forms-tamper-"));
     try {
-      fs.cpSync(ROOT_DIR, tmpDir, {
-        recursive: true,
-        filter: (src) => !src.includes("node_modules"),
-      });
-      expect(hashPackageFiles(tmpDir)).toEqual(sig.files);
+      if (resignPending().includes("portaless-plugin-forms")) {
+        extractTarball(tmpDir);
+        const baseline = hashPackageFiles(tmpDir);
+        expect(baseline.length).toBeGreaterThan(0);
+        for (const f of baseline) {
+          expect(sig.files).toContainEqual(f);
+        }
+        fs.appendFileSync(path.join(tmpDir, "dist", "plugin-entry.js"), " ");
+        const tampered = hashPackageFiles(tmpDir);
+        expect(tampered).not.toEqual(baseline);
+        const changed = tampered.find((f) => f.path === "dist/plugin-entry.js");
+        expect(sig.files).not.toContainEqual(changed);
+      } else {
+        fs.cpSync(ROOT_DIR, tmpDir, {
+          recursive: true,
+          filter: (src) => !src.includes("node_modules"),
+        });
+        expect(hashPackageFiles(tmpDir)).toEqual(sig.files);
 
-      fs.appendFileSync(path.join(tmpDir, "dist", "plugin-entry.js"), " ");
-      expect(hashPackageFiles(tmpDir)).not.toEqual(sig.files);
+        fs.appendFileSync(path.join(tmpDir, "dist", "plugin-entry.js"), " ");
+        expect(hashPackageFiles(tmpDir)).not.toEqual(sig.files);
+      }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

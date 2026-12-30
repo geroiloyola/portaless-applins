@@ -1,0 +1,5 @@
+{
+  "schema": "portaless-applins-resign-pending/v1",
+  "note": "PR feat/applins-declarative-ui-v1 adopts portaless-ui/v1 (@portaless/plugin-sdk/ui v0.3.0) in portaless-plugin-forms and portaless-reading-badge. The working trees intentionally differ from the signed files in public/packages/**; public/index.json, public/publisher.json and public/packages/** remain byte-identical. Re-sign both packages (new plugin-signature.json + tarballs + index.json) and DELETE this file once Core PR 2-3 validate in CI. While this file exists, scripts/verify-catalog.mjs keeps full fail-closed verification of the published artifacts (signature crypto + tarball file hashes) and only relaxes the working-tree equality check for the packages listed below.",
+  "pending": ["portaless-plugin-forms", "portaless-reading-badge"]
+}

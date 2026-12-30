@@ -4,11 +4,15 @@ import {
   InvalidTransitionError,
   RBAC_MATRIX,
   assertRolePermission,
+  buildAdminInboxUiSurface,
+  buildPublicFormUiSurface,
   canPerformAction,
   canTransitionStatus,
+  computeInboxSummary,
   escapeHtml,
   evaluateSpamSignals,
   exportSubmissionsToCsv,
+  isSafeFormsUiAction,
   neutralizeCsvCell,
   renderFormContract,
   renderSubmissionPreviewHtml,
@@ -18,7 +22,9 @@ import {
   type ExtraFieldValue,
   type FormContractOptions,
   type FormsAction,
+  type FormsInboxSummary,
   type FormsRole,
+  type FormsUiSurface,
   type NormalizedSubmission,
   type RawSubmissionInput,
   type SpamEvaluationResult,
@@ -33,11 +39,15 @@ export {
   InvalidTransitionError,
   RBAC_MATRIX,
   assertRolePermission,
+  buildAdminInboxUiSurface,
+  buildPublicFormUiSurface,
   canPerformAction,
   canTransitionStatus,
+  computeInboxSummary,
   escapeHtml,
   evaluateSpamSignals,
   exportSubmissionsToCsv,
+  isSafeFormsUiAction,
   neutralizeCsvCell,
   renderFormContract,
   renderSubmissionPreviewHtml,
@@ -50,7 +60,9 @@ export type {
   ExtraFieldValue,
   FormContractOptions,
   FormsAction,
+  FormsInboxSummary,
   FormsRole,
+  FormsUiSurface,
   NormalizedSubmission,
   RawSubmissionInput,
   SpamEvaluationResult,
@@ -75,6 +87,7 @@ export interface PluginExecutionContext {
 
 export type PluginActionPayload =
   | { action: "renderFormContract"; options: FormContractOptions }
+  | { action: "renderUiSurface"; view?: "public" | "admin"; formOptions?: FormContractOptions; limit?: number }
   | { action: "submitForm"; input: RawSubmissionInput }
   | { action: "listSubmissions"; role: FormsRole; formId?: string; status?: SubmissionStatus }
   | { action: "moderateSubmission"; role: FormsRole; id: string; toStatus: SubmissionStatus }
@@ -128,6 +141,23 @@ export async function handlePluginAction(
       return {
         statusCode: 200,
         html: renderFormContract(payload.options),
+      };
+    }
+
+    case "renderUiSurface": {
+      const view = payload.view ?? "admin";
+      if (view === "public") {
+        const formOptions = payload.formOptions ?? {
+          formId: "contact-form",
+          action: "/api/forms/submit",
+        };
+        return { ok: true, ui: buildPublicFormUiSurface(formOptions) };
+      }
+      const storage = requireStorageRead(ctx);
+      const submissions = await loadSubmissions(storage);
+      return {
+        ok: true,
+        ui: buildAdminInboxUiSurface(submissions, undefined, { limit: payload.limit }),
       };
     }
 

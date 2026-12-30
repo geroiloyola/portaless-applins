@@ -295,6 +295,221 @@ function renderFormContract(options) {
     `</form>`
   ].filter(Boolean).join("\n");
 }
+function L(en, es, zh, pt) {
+  return { en, es, zh, pt };
+}
+var UI_SHORT_TEXT_MAX = 160;
+var UI_STRING_MAX = 1e3;
+var UI_MAX_TABLE_ROWS = 100;
+var FORBIDDEN_UI_ACTION_SCHEMES = ["http:", "javascript:", "data:", "vbscript:", "file:", "blob:"];
+function isSafeFormsUiAction(value) {
+  if (typeof value !== "string" || value.length === 0) return false;
+  if (/[\u0000-\u0020\u007f-\u009f\\]/.test(value)) return false;
+  const lower = value.toLowerCase();
+  for (const scheme of FORBIDDEN_UI_ACTION_SCHEMES) {
+    if (lower.startsWith(scheme)) return false;
+  }
+  if (value.startsWith("/")) {
+    return !value.startsWith("//");
+  }
+  if (!lower.startsWith("https://")) return false;
+  const authority = value.slice("https://".length).split(/[/?#]/)[0];
+  if (!authority || authority.includes("@")) return false;
+  return /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(authority);
+}
+function uiCell(value) {
+  const text = stripControlChars(typeof value === "string" ? value : String(value ?? ""));
+  return text.slice(0, UI_STRING_MAX);
+}
+function buildPublicFormUiSurface(options) {
+  const formId = stripControlChars(options.formId).trim();
+  if (!formId || !KEBAB_CASE_RE.test(formId)) {
+    throw new Error('buildPublicFormUiSurface requiere un "formId" v\xE1lido en kebab-case.');
+  }
+  const action = stripControlChars(options.action).trim();
+  if (!isSafeFormsUiAction(action)) {
+    throw new Error('buildPublicFormUiSurface requiere un "action" https:// o ruta relativa segura.');
+  }
+  const includeSubject = options.includeSubject ?? true;
+  const rawSubmitLabel = options.submitLabel?.trim() || "";
+  const submitLabel = rawSubmitLabel ? rawSubmitLabel.slice(0, UI_SHORT_TEXT_MAX) : L("Send", "Enviar", "\u53D1\u9001", "Enviar");
+  const fields = [
+    {
+      name: "name",
+      type: "text",
+      label: L("Name", "Nombre", "\u59D3\u540D", "Nome"),
+      required: true,
+      maxLength: MAX_NAME_LEN
+    },
+    {
+      name: "email",
+      type: "email",
+      label: L("Email", "Correo electr\xF3nico", "\u7535\u5B50\u90AE\u7BB1", "E-mail"),
+      required: true,
+      maxLength: MAX_EMAIL_LEN
+    }
+  ];
+  if (includeSubject) {
+    fields.push({
+      name: "subject",
+      type: "text",
+      label: L("Subject", "Asunto", "\u4E3B\u9898", "Assunto"),
+      maxLength: MAX_SUBJECT_LEN
+    });
+  }
+  fields.push({
+    name: "message",
+    type: "textarea",
+    label: L("Message", "Mensaje", "\u7559\u8A00", "Mensagem"),
+    required: true,
+    // The declarative contract caps field maxLength at 1000 (SDK limit).
+    maxLength: Math.min(MAX_MESSAGE_LEN, UI_STRING_MAX)
+  });
+  fields.push({
+    name: "website",
+    type: "hidden",
+    label: L(
+      "Leave this field empty",
+      "No completar este campo",
+      "\u8BF7\u52FF\u586B\u5199\u6B64\u5B57\u6BB5",
+      "N\xE3o preencha este campo"
+    ),
+    honeypot: true
+  });
+  return {
+    schema: "portaless-ui/v1",
+    surface: "slot",
+    slot: "post.footer",
+    pluginId: "portaless-plugin-forms",
+    blocks: [
+      {
+        type: "form",
+        formId,
+        action,
+        fields,
+        submitLabel,
+        honeypotField: "website"
+      }
+    ]
+  };
+}
+function computeInboxSummary(submissions) {
+  let pending = 0;
+  let approved = 0;
+  let spam = 0;
+  for (const s of submissions) {
+    if (s.status === "unread") pending += 1;
+    else if (s.status === "spam") spam += 1;
+    else approved += 1;
+  }
+  return { total: submissions.length, pending, approved, spam };
+}
+function buildAdminInboxUiSurface(submissions, summary, options) {
+  const stats = summary ?? computeInboxSummary(submissions);
+  const rawLimit = options?.limit;
+  const limit = typeof rawLimit === "number" && Number.isFinite(rawLimit) ? Math.min(UI_MAX_TABLE_ROWS, Math.max(1, Math.floor(rawLimit))) : 50;
+  const shown = submissions.slice(0, limit);
+  const blocks = [
+    {
+      type: "heading",
+      level: 2,
+      text: L("Forms inbox", "Bandeja de formularios", "\u8868\u5355\u6536\u4EF6\u7BB1", "Caixa de formul\xE1rios")
+    },
+    {
+      type: "metrics",
+      items: [
+        { label: L("Total", "Total", "\u603B\u6570", "Total"), value: String(stats.total), tone: "neutral" },
+        { label: L("Pending", "Pendientes", "\u5F85\u5904\u7406", "Pendentes"), value: String(stats.pending), tone: "warn" },
+        { label: L("Approved", "Aprobados", "\u5DF2\u6279\u51C6", "Aprovados"), value: String(stats.approved), tone: "ok" },
+        { label: L("Spam", "Spam", "\u5783\u573E\u90AE\u4EF6", "Spam"), value: String(stats.spam), tone: "err" }
+      ]
+    }
+  ];
+  if (submissions.length === 0) {
+    blocks.push({
+      type: "empty",
+      title: L("No submissions yet", "A\xFAn no hay env\xEDos", "\u6682\u65E0\u63D0\u4EA4", "Ainda sem envios"),
+      body: L(
+        "New form submissions will appear here.",
+        "Los nuevos env\xEDos de formularios aparecer\xE1n aqu\xED.",
+        "\u65B0\u7684\u8868\u5355\u63D0\u4EA4\u5C06\u663E\u793A\u5728\u8FD9\u91CC\u3002",
+        "Novos envios de formul\xE1rios aparecer\xE3o aqui."
+      )
+    });
+  } else {
+    const totalSignals = submissions.reduce(
+      (n, s) => n + (Array.isArray(s.spamSignals) ? s.spamSignals.length : 0),
+      0
+    );
+    blocks.push({
+      type: "table",
+      caption: L("Recent submissions", "Env\xEDos recientes", "\u6700\u8FD1\u63D0\u4EA4", "Envios recentes"),
+      columns: [
+        { key: "name", label: L("Name", "Nombre", "\u59D3\u540D", "Nome") },
+        { key: "email", label: L("Email", "Correo", "\u7535\u5B50\u90AE\u7BB1", "E-mail") },
+        { key: "subject", label: L("Subject", "Asunto", "\u4E3B\u9898", "Assunto") },
+        { key: "status", label: L("Status", "Estado", "\u72B6\u6001", "Estado") },
+        { key: "received", label: L("Received", "Recibido", "\u6536\u5230", "Recebido") }
+      ],
+      rows: shown.map((s) => ({
+        name: uiCell(s.name),
+        email: uiCell(s.email),
+        subject: uiCell(s.subject) || "\u2014",
+        status: uiCell(s.status),
+        received: uiCell(s.createdAt)
+      })),
+      rowActions: [
+        {
+          label: L("Approve", "Aprobar", "\u6279\u51C6", "Aprovar"),
+          variant: "primary",
+          actionId: "approve-submission"
+        },
+        {
+          label: L("Mark as spam", "Marcar como spam", "\u6807\u8BB0\u4E3A\u5783\u573E\u90AE\u4EF6", "Marcar como spam"),
+          variant: "ghost",
+          actionId: "mark-spam"
+        },
+        {
+          label: L("Delete", "Eliminar", "\u5220\u9664", "Eliminar"),
+          variant: "danger",
+          actionId: "delete-submission"
+        }
+      ]
+    });
+    blocks.push({
+      type: "disclosure",
+      summary: L("Anti-spam details", "Detalles anti-spam", "\u53CD\u5783\u573E\u90AE\u4EF6\u8BE6\u60C5", "Detalhes anti-spam"),
+      tier: "pro",
+      blocks: [
+        {
+          type: "keyValue",
+          items: [
+            {
+              label: L("UI schema", "Esquema UI", "UI \u6A21\u5F0F", "Esquema de UI"),
+              value: "portaless-ui/v1",
+              mono: true
+            },
+            {
+              label: L("Anti-spam signals", "Se\xF1ales anti-spam", "\u53CD\u5783\u573E\u90AE\u4EF6\u4FE1\u53F7", "Sinais anti-spam"),
+              value: String(totalSignals)
+            },
+            {
+              label: L("Shown", "Mostrados", "\u5DF2\u663E\u793A", "Mostrados"),
+              value: `${shown.length} / ${submissions.length}`
+            }
+          ]
+        }
+      ]
+    });
+  }
+  return {
+    schema: "portaless-ui/v1",
+    surface: "admin",
+    pluginId: "portaless-plugin-forms",
+    title: L("Forms inbox", "Bandeja de formularios", "\u8868\u5355\u6536\u4EF6\u7BB1", "Caixa de formul\xE1rios"),
+    blocks
+  };
+}
 
 // src/plugin-entry.ts
 var SUBMISSIONS_STORAGE_KEY = "forms:submissions:v1";
@@ -333,6 +548,22 @@ async function handlePluginAction(payload, ctx) {
       return {
         statusCode: 200,
         html: renderFormContract(payload.options)
+      };
+    }
+    case "renderUiSurface": {
+      const view = payload.view ?? "admin";
+      if (view === "public") {
+        const formOptions = payload.formOptions ?? {
+          formId: "contact-form",
+          action: "/api/forms/submit"
+        };
+        return { ok: true, ui: buildPublicFormUiSurface(formOptions) };
+      }
+      const storage = requireStorageRead(ctx);
+      const submissions = await loadSubmissions(storage);
+      return {
+        ok: true,
+        ui: buildAdminInboxUiSurface(submissions, void 0, { limit: payload.limit })
       };
     }
     case "submitForm": {
@@ -455,13 +686,17 @@ export {
   InvalidTransitionError,
   RBAC_MATRIX,
   assertRolePermission,
+  buildAdminInboxUiSurface,
+  buildPublicFormUiSurface,
   canPerformAction,
   canTransitionStatus,
+  computeInboxSummary,
   plugin_entry_default as default,
   escapeHtml,
   evaluateSpamSignals,
   exportSubmissionsToCsv,
   handlePluginAction,
+  isSafeFormsUiAction,
   neutralizeCsvCell,
   renderFormContract,
   renderSubmissionPreviewHtml,

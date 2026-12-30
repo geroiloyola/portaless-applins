@@ -1,6 +1,6 @@
-import { ALLOWED_STATUS_TRANSITIONS, ForbiddenError, InvalidTransitionError, RBAC_MATRIX, assertRolePermission, canPerformAction, canTransitionStatus, escapeHtml, evaluateSpamSignals, exportSubmissionsToCsv, neutralizeCsvCell, renderFormContract, renderSubmissionPreviewHtml, stripControlChars, transitionSubmissionStatus, validateSubmission, type ExtraFieldValue, type FormContractOptions, type FormsAction, type FormsRole, type NormalizedSubmission, type RawSubmissionInput, type SpamEvaluationResult, type SpamSignal, type SubmissionStatus, type SubmissionValidationResult } from "./forms-engine.js";
-export { ALLOWED_STATUS_TRANSITIONS, ForbiddenError, InvalidTransitionError, RBAC_MATRIX, assertRolePermission, canPerformAction, canTransitionStatus, escapeHtml, evaluateSpamSignals, exportSubmissionsToCsv, neutralizeCsvCell, renderFormContract, renderSubmissionPreviewHtml, stripControlChars, transitionSubmissionStatus, validateSubmission, };
-export type { ExtraFieldValue, FormContractOptions, FormsAction, FormsRole, NormalizedSubmission, RawSubmissionInput, SpamEvaluationResult, SpamSignal, SubmissionStatus, SubmissionValidationResult, };
+import { ALLOWED_STATUS_TRANSITIONS, ForbiddenError, InvalidTransitionError, RBAC_MATRIX, assertRolePermission, buildAdminInboxUiSurface, buildPublicFormUiSurface, canPerformAction, canTransitionStatus, computeInboxSummary, escapeHtml, evaluateSpamSignals, exportSubmissionsToCsv, isSafeFormsUiAction, neutralizeCsvCell, renderFormContract, renderSubmissionPreviewHtml, stripControlChars, transitionSubmissionStatus, validateSubmission, type ExtraFieldValue, type FormContractOptions, type FormsAction, type FormsInboxSummary, type FormsRole, type FormsUiSurface, type NormalizedSubmission, type RawSubmissionInput, type SpamEvaluationResult, type SpamSignal, type SubmissionStatus, type SubmissionValidationResult } from "./forms-engine.js";
+export { ALLOWED_STATUS_TRANSITIONS, ForbiddenError, InvalidTransitionError, RBAC_MATRIX, assertRolePermission, buildAdminInboxUiSurface, buildPublicFormUiSurface, canPerformAction, canTransitionStatus, computeInboxSummary, escapeHtml, evaluateSpamSignals, exportSubmissionsToCsv, isSafeFormsUiAction, neutralizeCsvCell, renderFormContract, renderSubmissionPreviewHtml, stripControlChars, transitionSubmissionStatus, validateSubmission, };
+export type { ExtraFieldValue, FormContractOptions, FormsAction, FormsInboxSummary, FormsRole, FormsUiSurface, NormalizedSubmission, RawSubmissionInput, SpamEvaluationResult, SpamSignal, SubmissionStatus, SubmissionValidationResult, };
 export type PluginCapability = "storage:read" | "storage:write";
 export interface PluginStorageAdapter {
     read(key: string): Promise<unknown>;
@@ -15,6 +15,11 @@ export interface PluginExecutionContext {
 export type PluginActionPayload = {
     action: "renderFormContract";
     options: FormContractOptions;
+} | {
+    action: "renderUiSurface";
+    view?: "public" | "admin";
+    formOptions?: FormContractOptions;
+    limit?: number;
 } | {
     action: "submitForm";
     input: RawSubmissionInput;

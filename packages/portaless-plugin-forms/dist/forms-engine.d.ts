@@ -89,3 +89,121 @@ export declare function exportSubmissionsToCsv(submissions: readonly NormalizedS
  * - Honeypot field with aria-hidden="true" and tabindex="-1"
  */
 export declare function renderFormContract(options: FormContractOptions): string;
+export type FormsUiLocale = "en" | "es" | "zh" | "pt";
+export type FormsUiLocalizedText = string | Partial<Record<FormsUiLocale, string>>;
+export interface FormsUiFieldSchema {
+    name: string;
+    type: "text" | "email" | "textarea" | "select" | "checkbox" | "number" | "hidden";
+    label: FormsUiLocalizedText;
+    required?: boolean;
+    maxLength?: number;
+    placeholder?: FormsUiLocalizedText;
+    honeypot?: boolean;
+}
+export interface FormsUiActionItem {
+    label: FormsUiLocalizedText;
+    variant?: "primary" | "ghost" | "danger";
+    actionId?: string;
+    href?: string;
+}
+export type FormsUiBlock = {
+    type: "heading";
+    level: 2 | 3;
+    text: FormsUiLocalizedText;
+    subtitle?: FormsUiLocalizedText;
+    tier?: string;
+} | {
+    type: "form";
+    formId: string;
+    action?: string;
+    fields: FormsUiFieldSchema[];
+    submitLabel: FormsUiLocalizedText;
+    honeypotField?: string;
+    tier?: string;
+} | {
+    type: "metrics";
+    items: Array<{
+        label: FormsUiLocalizedText;
+        value: string;
+        unit?: string;
+        tone?: string;
+    }>;
+    tier?: string;
+} | {
+    type: "empty";
+    title: FormsUiLocalizedText;
+    body: FormsUiLocalizedText;
+    tier?: string;
+} | {
+    type: "table";
+    caption?: FormsUiLocalizedText;
+    columns: Array<{
+        key: string;
+        label: FormsUiLocalizedText;
+        numeric?: boolean;
+    }>;
+    rows: Array<Record<string, string | number | boolean | null>>;
+    rowActions?: FormsUiActionItem[];
+    tier?: string;
+} | {
+    type: "keyValue";
+    items: Array<{
+        label: FormsUiLocalizedText;
+        value: string;
+        mono?: boolean;
+    }>;
+    tier?: string;
+} | {
+    type: "disclosure";
+    summary: FormsUiLocalizedText;
+    blocks: FormsUiBlock[];
+    defaultOpen?: boolean;
+    tier?: string;
+};
+export interface FormsUiSurface {
+    schema: "portaless-ui/v1";
+    surface: "admin" | "slot";
+    slot?: string;
+    pluginId?: string;
+    title?: FormsUiLocalizedText;
+    blocks: FormsUiBlock[];
+}
+export interface FormsInboxSummary {
+    total: number;
+    pending: number;
+    approved: number;
+    spam: number;
+}
+/**
+ * Local pure mirror of the SDK `isSafeUiHref` rule for form `action` URLs:
+ * https:// without credentials, or a single-/ relative path. No `new URL`
+ * (not guaranteed inside the isolated-vm sandbox); string checks only.
+ */
+export declare function isSafeFormsUiAction(value: unknown): value is string;
+/**
+ * Builds the public `portaless-ui/v1` surface (slot `post.footer`) for a form,
+ * mapping `FormContractOptions`. Emits a single declarative `form` block with
+ * localized labels in en/es/zh/pt. Never uses `actionId` (forbidden in slot
+ * surfaces); `action` must be https:// or a single-/ relative path.
+ *
+ * Honeypot note: `_hp` is not a valid portaless-ui/v1 identifier (identifiers
+ * must start with [a-z0-9]), so the declarative surface uses the `website`
+ * honeypot field — `evaluateSpamSignals` treats `website` and `_hp`
+ * identically (honeypot_triggered + silentAccept), so anti-spam behavior is
+ * preserved. `startedAtMs` is likewise not representable (camelCase), so the
+ * declarative form relies on honeypot + link analysis; hosts may still append
+ * timing out-of-band.
+ */
+export declare function buildPublicFormUiSurface(options: FormContractOptions): FormsUiSurface;
+/** Computes inbox metrics. `pending` = unread, `approved` = read + archived. */
+export declare function computeInboxSummary(submissions: readonly NormalizedSubmission[]): FormsInboxSummary;
+/**
+ * Builds the admin `portaless-ui/v1` surface for /admin/plugins/portaless-plugin-forms:
+ * localized heading, metrics (total/pending/approved/spam), a serene `empty`
+ * block when there are no submissions, or a bounded `table` (max 6 columns /
+ * 100 rows) with symbolic rowActions plus a tier "pro" `disclosure` with
+ * anti-spam keyValue metadata.
+ */
+export declare function buildAdminInboxUiSurface(submissions: readonly NormalizedSubmission[], summary?: FormsInboxSummary, options?: {
+    limit?: number;
+}): FormsUiSurface;
