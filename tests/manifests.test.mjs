@@ -45,3 +45,15 @@ test("validateManifest del SDK v0.3.0 pasa en verde para portaless-provenance-au
   );
   assert.equal(manifest.engines.portaless, "^2.3.7");
 });
+
+test("validateManifest del SDK v0.3.0 pasa en verde para portaless-provenance-badge", () => {
+  const manifest = loadManifest("../packages/portaless-provenance-badge/manifest.json");
+  const res = validateManifest(manifest);
+  assert.deepEqual(res.errors, []);
+  assert.equal(res.valid, true);
+  assert.deepEqual(
+    manifest.requestedCapabilities.map((c) => c.id),
+    ["content:read"]
+  );
+  assert.equal(manifest.engines.portaless, ">=2.4.1");
+});

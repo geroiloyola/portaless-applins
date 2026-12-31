@@ -1,0 +1,36 @@
+{
+  "name": "portaless-provenance-badge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Third-party MIT Applin for Portaless: public cryptographic site identity badge (did:apw + DNS _apw), non-technical verification guide, and admin diagnostics via portaless-ui/v1.",
+  "license": "MIT",
+  "author": "Gerardo Loyola",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/geroiloyola/portaless-applins.git",
+    "directory": "packages/portaless-provenance-badge"
+  },
+  "homepage": "https://github.com/geroiloyola/portaless-applins#readme",
+  "bugs": {
+    "url": "https://github.com/geroiloyola/portaless-applins/issues"
+  },
+  "keywords": [
+    "portaless",
+    "applin",
+    "provenance",
+    "did-apw",
+    "portaless-ui"
+  ],
+  "files": [
+    "index.js",
+    "manifest.json",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}
