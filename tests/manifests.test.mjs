@@ -57,3 +57,16 @@ test("validateManifest del SDK v0.3.0 pasa en verde para portaless-provenance-ba
   );
   assert.equal(manifest.engines.portaless, ">=2.4.1");
 });
+
+test("validateManifest del SDK v0.3.0 pasa en verde para portaless-ecom-offer", () => {
+  const manifest = loadManifest("../packages/portaless-ecom-offer/manifest.json");
+  const res = validateManifest(manifest);
+  assert.deepEqual(res.errors, []);
+  assert.equal(res.valid, true);
+  // capacidades declaradas: commerce:read + commerce:checkout, egress none, sin PII
+  assert.deepEqual(
+    manifest.requestedCapabilities.map((c) => c.id),
+    ["commerce:read", "commerce:checkout"]
+  );
+  assert.equal(manifest.engines.portaless, ">=2.4.0");
+});
