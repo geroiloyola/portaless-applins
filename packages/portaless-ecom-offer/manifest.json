@@ -1,7 +1,7 @@
 {
   "id": "portaless-ecom-offer",
   "name": "portaless-ecom-offer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "entry": "index.js",
   "runtime": "javascript",
   "description": "Oferta de comercio neutral sobre M-20 (Core v2.4.0+): catálogo público de ofertas y handoff de checkout portaless-commerce-handoff/v1 para revisión humana, sin pasarela embebida, sin PII y con superficie declarativa portaless-ui/v1. Egress none.",

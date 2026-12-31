@@ -1,7 +1,7 @@
 {
   "id": "portaless-provenance-audit",
   "name": "portaless-provenance-audit",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "entry": "index.js",
   "runtime": "javascript",
   "description": "Auditoría de procedencia declarada para Portaless: resume metadatos de PageStore (provenance declarado y presencia de APWC) por slug, con informe cacheado en el almacenamiento aislado del plugin. Egress none; verified siempre false (no verifica firmas, DNS _apw ni sellos temporales).",

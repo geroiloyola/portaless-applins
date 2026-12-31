@@ -1,6 +1,6 @@
 # Portaless Provenance Audit (`portaless-provenance-audit`)
 
-Official Portaless Applin (`v0.2.0`, requires Portaless `^2.3.7`) that produces
+Official Portaless Applin (`v0.2.1`, requires Portaless `^2.3.7`) that produces
 **declared-provenance audit reports** over PageStore metadata, with a
 **`portaless-ui/v1` admin surface**.
 
@@ -27,7 +27,7 @@ Official Portaless Applin (`v0.2.0`, requires Portaless `^2.3.7`) that produces
 - **Cache mode:** `payload.action === "get_last"` returns
   `{ schema, cached: true, report }` reading `report:last` via
   `capabilities.storageRead` (`report: null` when empty).
-- **UI (v0.2.0):** every audit report carries a `ui` field — a
+- **UI (v0.2.1):** every audit report carries a `ui` field — a
   `portaless-ui/v1` surface (`surface: "admin"`,
   `pluginId: "portaless-provenance-audit"`) with a localized heading +
   honest subtitle, a `neutral` callout explaining the honesty invariant, metrics

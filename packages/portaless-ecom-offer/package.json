@@ -1,6 +1,6 @@
 {
   "name": "portaless-ecom-offer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Official Portaless Applin: gateway-agnostic commerce offer catalog and handoff checkout UI (portaless-ui/v1) over Core M-20B commerce:read/commerce:checkout. Zero embedded payment processors, zero PII, egress none.",
   "license": "MIT",

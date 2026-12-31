@@ -493,6 +493,9 @@ var PortalessForms = (() => {
         type: "table",
         caption: L("Recent submissions", "Env\xEDos recientes", "\u6700\u8FD1\u63D0\u4EA4", "Envios recentes"),
         columns: [
+          // F-07: the id column makes the admin renderer propagate the submission
+          // id into every rowAction dispatch (rowParams are built from column keys).
+          { key: "id", label: L("ID", "ID", "ID", "ID"), mono: true },
           { key: "name", label: L("Name", "Nombre", "\u59D3\u540D", "Nome") },
           { key: "email", label: L("Email", "Correo", "\u7535\u5B50\u90AE\u7BB1", "E-mail") },
           { key: "subject", label: L("Subject", "Asunto", "\u4E3B\u9898", "Assunto") },
@@ -500,6 +503,7 @@ var PortalessForms = (() => {
           { key: "received", label: L("Received", "Recibido", "\u6536\u5230", "Recebido") }
         ],
         rows: shown.map((s) => ({
+          id: uiCell(s.id),
           name: uiCell(s.name),
           email: uiCell(s.email),
           subject: uiCell(s.subject) || "\u2014",
@@ -732,6 +736,29 @@ var PortalessForms = (() => {
   var plugin_entry_default = {
     handlePluginAction
   };
+  var CONSOLE_ACTION_MAP = {
+    "approve-submission": { action: "moderateSubmission", toStatus: "read" },
+    "mark-spam": { action: "moderateSubmission", toStatus: "spam" },
+    "delete-submission": { action: "deleteSubmission" }
+  };
+  function normalizeConsolePayload(payload) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new Error(`Acci\xF3n desconocida en @portaless/plugin-forms`);
+    }
+    const envelope = payload;
+    const action = typeof envelope.action === "string" ? envelope.action : "";
+    const params = envelope.params && typeof envelope.params === "object" && !Array.isArray(envelope.params) ? envelope.params : envelope;
+    const mapped = CONSOLE_ACTION_MAP[action];
+    if (mapped) {
+      const role = typeof params.role === "string" ? params.role : "admin";
+      const id = typeof params.id === "string" ? params.id : "";
+      if (mapped.action === "moderateSubmission") {
+        return { action: "moderateSubmission", role, id, toStatus: mapped.toStatus };
+      }
+      return { action: "deleteSubmission", role, id };
+    }
+    return { ...params, action };
+  }
   async function handleFormsPlugin(payload, deps) {
     const capabilities = deps?.capabilities ?? {};
     const grantedCapabilities = SANDBOX_CAPABILITY_METHODS.filter(
@@ -754,7 +781,7 @@ var PortalessForms = (() => {
         }
       }
     };
-    return handlePluginAction(payload, ctx);
+    return handlePluginAction(normalizeConsolePayload(payload), ctx);
   }
   return __toCommonJS(plugin_entry_exports);
 })();

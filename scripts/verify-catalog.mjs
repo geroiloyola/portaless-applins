@@ -34,10 +34,11 @@ const ROOT = resolve(__dirname, "..");
 const MAX_INDEX_BYTES = 512 * 1024;
 const EXPECTED_REPO_ID = "portaless-applins";
 const EXPECTED_DOWNLOAD_PREFIX = "https://geroiloyola.github.io/portaless-applins/packages/";
-// Core version the catalog targets. Raised to 2.3.7 for the
-// portaless-provenance-audit Applin (engines "^2.3.7"); the existing Applins
-// (engines ">=1.3.0") remain compatible.
-const CORE_TARGET_VERSION = "2.4.0";
+// Core version the catalog targets. Raised to 2.4.2 for the
+// portaless-provenance-badge Applin (engines ">=2.4.2", site:identity:read);
+// the existing Applins (engines ">=1.3.0", "^2.3.7", ">=2.4.0") remain
+// compatible.
+const CORE_TARGET_VERSION = "2.4.2";
 
 const FORBIDDEN_SECRET_PATTERNS = [
   ["ed25519", "PrivateKey"].join(""),
@@ -54,9 +55,9 @@ function fail(message) {
 /**
  * Fail-closed check of a published tarball against its signed file hashes:
  * every file inside the tarball must be covered by diskSig.files and match
- * its signed sha256. Used when a package is listed in
- * packages/resign-pending.json (working tree intentionally drifted from the
- * signed files; the published artifact must still verify byte-for-byte).
+ * its signed sha256. Since F-13 this runs for EVERY catalog entry (the
+ * published artifact must always verify byte-for-byte against the signed
+ * hashes), not only for packages listed in packages/resign-pending.json.
  */
 function verifyTarballAgainstSignature(tarballPath, diskSig, entryId) {
   const signed = new Map(diskSig.files.map((f) => [f.path, f.sha256]));
@@ -218,13 +219,16 @@ async function main() {
 
     const sourceDir = join(ROOT, "packages", entry.id);
     const actualFiles = hashPluginFiles(sourceDir);
+    // F-13: the published tarball is ALWAYS verified byte-for-byte against
+    // its signed file hashes, for every catalog entry — not only when
+    // re-signing is pending.
+    verifyTarballAgainstSignature(localTarballPath, diskSig, entry.id);
     if (canonicalJson(actualFiles) !== canonicalJson(diskSig.files)) {
       if (!resignPending.has(entry.id)) {
         fail(`Signed files[].sha256 mismatch for ${entry.id}@${entry.version}`);
       }
-      // Re-signing pending: keep the published artifact fail-closed by
-      // verifying every tarball file against its signed sha256.
-      verifyTarballAgainstSignature(localTarballPath, diskSig, entry.id);
+      // Re-signing pending: the published artifact was already verified
+      // fail-closed against the signed hashes above.
       process.stdout.write(
         `[verify:catalog] WARN: ${entry.id}@${entry.version} working tree differs from signed files; ` +
           `published tarball verified against signed hashes; re-signing pending (packages/resign-pending.json)\n`

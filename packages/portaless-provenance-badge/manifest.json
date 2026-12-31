@@ -6,7 +6,7 @@
   "runtime": "javascript",
   "description": "Insignia pública y guía humana de identidad criptográfica del sitio (did:apw + DNS _apw) renderizada vía portaless-ui/v1.",
   "engines": {
-    "portaless": ">=2.4.1"
+    "portaless": ">=2.4.2"
   },
   "trustTier": "official",
   "publisher": {
@@ -16,8 +16,8 @@
   },
   "requestedCapabilities": [
     {
-      "id": "content:read",
-      "reason": "Consultar los metadatos públicos de identidad del sitio (did:apw, did.json y estado DNS APW) sin acceso a llaves privadas."
+      "id": "site:identity:read",
+      "reason": "Consultar el snapshot público de identidad del sitio (did:apw, did.json y estado DNS APW) solo lectura, sin acceso a llaves privadas (mínimo privilegio con SDK v0.3.1)."
     }
   ]
 }

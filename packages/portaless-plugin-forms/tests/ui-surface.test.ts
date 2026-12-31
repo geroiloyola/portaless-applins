@@ -56,7 +56,7 @@ function makeCtx(submissions: NormalizedSubmission[] = []) {
 const NO_RAW_HTML_RE = /<(form|script|div|style|iframe|img|button)\b|\sstyle\s*=|\son\w+\s*=|javascript:/i;
 
 describe("buildPublicFormUiSurface (portaless-ui/v1, slot post.footer)", () => {
-  it("emite una UiSurface válida según validateUiSurface del SDK v0.3.0", () => {
+  it("emite una UiSurface válida según validateUiSurface del SDK v0.3.1", () => {
     const ui = buildPublicFormUiSurface({
       formId: "contact-us",
       action: "/api/forms/submit",
@@ -192,6 +192,16 @@ describe("buildAdminInboxUiSurface (portaless-ui/v1, surface admin)", () => {
     if (!table || table.type !== "table") throw new Error("expected table block");
     expect(table.columns.length).toBeLessThanOrEqual(6);
     expect(table.rows.length).toBeLessThanOrEqual(100);
+    // F-07: la columna id propaga rowParams.id a cada acción de fila.
+    expect(table.columns.map((c) => c.key)).toEqual([
+      "id",
+      "name",
+      "email",
+      "subject",
+      "status",
+      "received",
+    ]);
+    expect(table.rows[0].id).toBe("s1");
     expect(table.rowActions?.map((a) => a.actionId)).toEqual([
       "approve-submission",
       "mark-spam",

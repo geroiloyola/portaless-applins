@@ -508,7 +508,7 @@ export type FormsUiBlock =
   | {
       type: "table";
       caption?: FormsUiLocalizedText;
-      columns: Array<{ key: string; label: FormsUiLocalizedText; numeric?: boolean }>;
+      columns: Array<{ key: string; label: FormsUiLocalizedText; numeric?: boolean; mono?: boolean }>;
       rows: Array<Record<string, string | number | boolean | null>>;
       rowActions?: FormsUiActionItem[];
       tier?: string;
@@ -749,6 +749,9 @@ export function buildAdminInboxUiSurface(
       type: "table",
       caption: L("Recent submissions", "Envíos recientes", "最近提交", "Envios recentes"),
       columns: [
+        // F-07: the id column makes the admin renderer propagate the submission
+        // id into every rowAction dispatch (rowParams are built from column keys).
+        { key: "id", label: L("ID", "ID", "ID", "ID"), mono: true },
         { key: "name", label: L("Name", "Nombre", "姓名", "Nome") },
         { key: "email", label: L("Email", "Correo", "电子邮箱", "E-mail") },
         { key: "subject", label: L("Subject", "Asunto", "主题", "Assunto") },
@@ -756,6 +759,7 @@ export function buildAdminInboxUiSurface(
         { key: "received", label: L("Received", "Recibido", "收到", "Recebido") },
       ],
       rows: shown.map((s) => ({
+        id: uiCell(s.id),
         name: uiCell(s.name),
         email: uiCell(s.email),
         subject: uiCell(s.subject) || "—",
