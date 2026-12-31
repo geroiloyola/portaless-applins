@@ -6,6 +6,20 @@ export interface PluginStorageAdapter {
     read(key: string): Promise<unknown>;
     write(key: string, value: unknown): Promise<void>;
 }
+/**
+ * Capabilities object as injected by the Portaless sandbox
+ * (node-isolated-vm wrapper). A capability is considered granted iff the
+ * host injected its handler method.
+ */
+export interface SandboxCapabilities {
+    storageRead?(args: {
+        key: string;
+    }): Promise<unknown>;
+    storageWrite?(args: {
+        key: string;
+        value: unknown;
+    }): Promise<void>;
+}
 export interface PluginExecutionContext {
     grantedCapabilities: ReadonlySet<string> | readonly string[];
     storage?: PluginStorageAdapter;
@@ -51,3 +65,16 @@ declare const _default: {
     handlePluginAction: typeof handlePluginAction;
 };
 export default _default;
+/**
+ * Sandbox entry point (v0.2.0): the built `dist/plugin-entry.js` is a classic
+ * script (0 import / 0 export statements) whose last line is
+ *   return PortalessForms.handleFormsPlugin(payload, { capabilities });
+ * inside the node-isolated-vm wrapper
+ *   (async function(payload, console, fetchAllowed, capabilities) { ... }).
+ * It adapts the injected `capabilities` object to the PluginExecutionContext
+ * and returns the resulting promise — all previous actions plus
+ * `renderUiSurface` (portaless-ui/v1) included.
+ */
+export declare function handleFormsPlugin(payload: PluginActionPayload, deps: {
+    capabilities: SandboxCapabilities;
+}): Promise<unknown>;

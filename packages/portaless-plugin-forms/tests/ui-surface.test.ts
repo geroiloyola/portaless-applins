@@ -331,11 +331,20 @@ describe("Retrocompatibilidad y manifiestos", () => {
     expect(res.valid).toBe(true);
   });
 
-  it("el bundle dist/plugin-entry.js sigue autocontenido (0 imports externos)", () => {
+  it("el entry dist/plugin-entry.js es script clásico autocontenido (0 import/export) con return de sandbox", () => {
     const bundle = fs.readFileSync(path.join(ROOT_DIR, "dist", "plugin-entry.js"), "utf8");
     expect(bundle).not.toMatch(/^\s*import\s/m);
+    expect(bundle).not.toMatch(/^\s*export\s/m);
     expect(bundle).not.toMatch(/\brequire\s*\(/);
-    expect(bundle).not.toMatch(/from\s*["'][^"']+["']/);
     expect(bundle).toContain("renderUiSurface");
+    // última línea: return del wrapper de node-isolated-vm
+    expect(bundle.trimEnd().endsWith("return PortalessForms.handleFormsPlugin(payload, { capabilities });")).toBe(true);
+  });
+
+  it("el módulo ESM separado dist/plugin-entry.esm.js conserva los exports para consumidores", () => {
+    const esm = fs.readFileSync(path.join(ROOT_DIR, "dist", "plugin-entry.esm.js"), "utf8");
+    expect(esm).toMatch(/^\s*export\s/m);
+    expect(esm).toContain("handleFormsPlugin");
+    expect(esm).toContain("renderUiSurface");
   });
 });

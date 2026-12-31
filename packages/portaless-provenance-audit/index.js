@@ -1,11 +1,11 @@
 /**
- * portaless-provenance-audit — Official Applin (egress: none), v0.1.0.
+ * portaless-provenance-audit — Official Applin (egress: none), v0.2.0.
  *
  * SANDBOX ENTRY CONTRACT: this file contains NO import and NO export
- * statements. The Portaless sandbox (isolated-vm) injects the globals
- * `payload`, `capabilities`, `fetchAllowed` and `console`, evaluates this
- * script, and takes the script's completion value — a Promise — as the
- * action result.
+ * statements. The Portaless sandbox (node-isolated-vm) wraps this file in
+ *   (async function(payload, console, fetchAllowed, capabilities) { ... })
+ * and calls it with the injected globals; the top-level `return` below
+ * (legal inside that wrapper) yields the action result — a Promise.
  *
  * Modes:
  *   - payload.action === "get_last": read the cached report from
@@ -14,7 +14,8 @@
  *   - default (audit): normalize payload.slugs (non-empty strings,
  *     deduplicated, hard-capped at 50), read each page via
  *     capabilities.readContent({ slug }), build a
- *     "portaless-provenance-audit-report/v1" report, persist it with
+ *     "portaless-provenance-audit-report/v1" report (now including a
+ *     portaless-ui/v1 admin `ui` surface), persist it with
  *     capabilities.storageWrite({ key: "report:last", value: report }) and
  *     return it.
  *
@@ -64,8 +65,9 @@ function normalizeSlugs(raw) {
   const slugs = [];
   for (const entry of raw) {
     if (!isNonEmptyString(entry)) continue;
-    const slug = entry.trim();
-    if (slug.length > MAX_SLUG_LEN) continue;
+    // Strip control chars so slugs are safe as UI table cells (no NUL bytes).
+    const slug = entry.replace(/[\u0000-\u001F\u007F]/g, "").trim();
+    if (slug.length === 0 || slug.length > MAX_SLUG_LEN) continue;
     if (seen.has(slug)) continue;
     seen.add(slug);
     slugs.push(slug);
@@ -163,6 +165,120 @@ async function auditSlugs(slugs, caps) {
   return pages;
 }
 
+/** Localized text in the 4 portaless-ui/v1 locales (en, es, zh, pt). */
+function L(en, es, zh, pt) {
+  return { en, es, zh, pt };
+}
+
+/**
+ * Builds the portaless-ui/v1 admin surface for the audit report.
+ * Column keys use SDK-safe identifiers (lowercase): the spec concepts
+ * `declaredProvenance` / `apwcPresent` map to `provenance` / `apwc`.
+ */
+function buildReportUi(report) {
+  const s = report.summary;
+  const errorCount = s.notFound + s.backendErrors;
+  const blocks = [
+    {
+      type: "heading",
+      level: 2,
+      text: L("Provenance audit", "Auditoría de procedencia", "来源审计", "Auditoria de proveniência"),
+      subtitle: L(
+        "Declared metadata summary — no signature or DNS verification",
+        "Resumen de metadatos declarados — no verifica firmas ni DNS",
+        "声明元数据摘要——不验证签名或 DNS",
+        "Resumo de metadados declarados — não verifica assinaturas nem DNS"
+      ),
+    },
+    {
+      type: "callout",
+      tone: "neutral",
+      title: L("Honesty note", "Nota de honestidad", "诚实说明", "Nota de honestidade"),
+      body: L(
+        "Summarizes declared PageStore metadata only. Does not verify cryptographic signatures, DNS _apw records, or timestamp seals. verified is always false.",
+        "Resume solo metadatos declarados de PageStore. No verifica firmas criptográficas, registros DNS _apw ni sellos temporales. verified es siempre false.",
+        "仅汇总 PageStore 声明的元数据。不验证加密签名、DNS _apw 记录或时间戳密封。verified 始终为 false。",
+        "Resume apenas metadados declarados do PageStore. Não verifica assinaturas criptográficas, registros DNS _apw nem selos temporais. verified é sempre false."
+      ),
+    },
+    {
+      type: "metrics",
+      items: [
+        { label: L("Requested", "Solicitadas", "已请求", "Solicitadas"), value: String(s.requested), tone: "neutral" },
+        { label: L("OK", "OK", "正常", "OK"), value: String(s.ok), tone: "ok" },
+        {
+          label: L("With declared provenance", "Con procedencia declarada", "声明来源", "Com proveniência declarada"),
+          value: String(s.withDeclaredProvenance),
+          tone: "trust",
+        },
+        { label: L("With APWC", "Con APWC", "含 APWC", "Com APWC"), value: String(s.withApwc), tone: "ok" },
+        {
+          label: L("Errors / not found", "Errores / no encontradas", "错误/未找到", "Erros / não encontradas"),
+          value: String(errorCount),
+          tone: errorCount > 0 ? "warn" : "neutral",
+        },
+      ],
+    },
+  ];
+
+  if (report.pages.length === 0) {
+    blocks.push({
+      type: "empty",
+      title: L("No pages audited", "Sin páginas auditadas", "暂无审计页面", "Sem páginas auditadas"),
+      body: L(
+        "Provide slugs in the payload to run a provenance audit.",
+        "Indica slugs en el payload para ejecutar una auditoría de procedencia.",
+        "在 payload 中提供 slug 以运行来源审计。",
+        "Indique slugs no payload para executar uma auditoria de proveniência."
+      ),
+    });
+  } else {
+    blocks.push({
+      type: "table",
+      caption: L("Audited pages", "Páginas auditadas", "已审计页面", "Páginas auditadas"),
+      columns: [
+        { key: "slug", label: L("Slug", "Slug", "Slug", "Slug") },
+        { key: "status", label: L("Status", "Estado", "状态", "Estado") },
+        {
+          key: "provenance",
+          label: L("Declared provenance", "Procedencia declarada", "声明来源", "Procedência declarada"),
+        },
+        { key: "apwc", label: L("APWC present", "APWC presente", "存在 APWC", "APWC presente") },
+      ],
+      rows: report.pages.map((page) => ({
+        slug: page.slug,
+        status: page.status,
+        provenance: page.status === "ok" ? (page.declaredProvenance ?? "—") : "—",
+        apwc: page.status === "ok" ? Boolean(page.apwcPresent) : false,
+      })),
+    });
+  }
+
+  blocks.push({
+    type: "disclosure",
+    summary: L("Report details", "Detalles del informe", "报告详情", "Detalhes do relatório"),
+    tier: "pro",
+    blocks: [
+      {
+        type: "keyValue",
+        items: [
+          { label: L("Audited at", "Auditado el", "审计时间", "Auditado em"), value: report.auditedAt, mono: true },
+          { label: L("Schema", "Esquema", "模式", "Esquema"), value: REPORT_SCHEMA, mono: true },
+          { label: L("Verified", "Verificado", "已验证", "Verificado"), value: "false", mono: true },
+        ],
+      },
+    ],
+  });
+
+  return {
+    schema: "portaless-ui/v1",
+    surface: "admin",
+    pluginId: "portaless-provenance-audit",
+    title: L("Provenance audit", "Auditoría de procedencia", "来源审计", "Auditoria de proveniência"),
+    blocks,
+  };
+}
+
 async function main() {
   const p =
     typeof payload !== "undefined" && payload && typeof payload === "object"
@@ -187,20 +303,22 @@ async function main() {
     summary: summarizePages(pages, slugs.length),
     pages,
   };
+  report.ui = buildReportUi(report);
 
-  // Hard guarantee: the serialized report stays well below the 64 KiB
-  // per-value storage cap, even under adversarial escaping. Trailing pages
-  // are dropped deterministically and the summary is recomputed.
+  // Hard guarantee: the serialized report (ui included) stays well below the
+  // 64 KiB per-value storage cap, even under adversarial escaping. Trailing
+  // pages are dropped deterministically; summary and ui are recomputed.
   while (
     report.pages.length > 0 &&
     JSON.stringify(report).length > MAX_REPORT_BYTES
   ) {
     report.pages.pop();
     report.summary = summarizePages(report.pages, slugs.length);
+    report.ui = buildReportUi(report);
   }
 
   await caps.storageWrite({ key: REPORT_STORAGE_KEY, value: report });
   return report;
 }
 
-main();
+return main();

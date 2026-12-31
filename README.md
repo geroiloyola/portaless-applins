@@ -8,10 +8,11 @@ Official hybrid-signed (`Ed25519 + ML-DSA-65`) Applins catalog (`portaless-appli
 
 | Applin | Version | Capabilities | Egress | License | Signature |
 |---|---|---|---|---|---|
-| `portaless-reading-badge` | `1.0.0` | `content:read` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
-| `portaless-plugin-forms` | `0.1.0` | `storage:read`, `storage:write` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
+| `portaless-reading-badge` | `1.1.0` | `content:read` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
+| `portaless-plugin-forms` | `0.2.0` | `storage:read`, `storage:write` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
+| `portaless-provenance-audit` | `0.2.0` | `content:read`, `storage:read`, `storage:write` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
 
-Both packages live in this monorepo under [`packages/`](./packages) and are distributed as deterministic tarballs from `public/packages/`.
+All three packages live in this monorepo under [`packages/`](./packages) and are distributed as deterministic tarballs from `public/packages/`. Their sandbox entries are classic scripts (0 `import`/`export` statements) executed inside the node-isolated-vm wrapper `(async function(payload, console, fetchAllowed, capabilities) { ... })`; `portaless-plugin-forms` and `portaless-provenance-audit` also emit `portaless-ui/v1` declarative UI surfaces.
 
 ## Subscribe from `/admin/plugins`
 
