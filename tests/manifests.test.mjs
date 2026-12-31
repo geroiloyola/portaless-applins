@@ -9,7 +9,7 @@ function loadManifest(rel) {
   return JSON.parse(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8"));
 }
 
-test("validateManifest del SDK v0.3.0 pasa en verde para portaless-reading-badge", () => {
+test("validateManifest del SDK v0.3.1 pasa en verde para portaless-reading-badge", () => {
   const manifest = loadManifest("../packages/portaless-reading-badge/manifest.json");
   const res = validateManifest(manifest);
   assert.deepEqual(res.errors, []);
@@ -21,7 +21,7 @@ test("validateManifest del SDK v0.3.0 pasa en verde para portaless-reading-badge
   );
 });
 
-test("validateManifest del SDK v0.3.0 pasa en verde para portaless-plugin-forms", () => {
+test("validateManifest del SDK v0.3.1 pasa en verde para portaless-plugin-forms", () => {
   const manifest = loadManifest("../packages/portaless-plugin-forms/manifest.json");
   const res = validateManifest(manifest);
   assert.deepEqual(res.errors, []);
@@ -33,7 +33,7 @@ test("validateManifest del SDK v0.3.0 pasa en verde para portaless-plugin-forms"
   );
 });
 
-test("validateManifest del SDK v0.3.0 pasa en verde para portaless-provenance-audit", () => {
+test("validateManifest del SDK v0.3.1 pasa en verde para portaless-provenance-audit", () => {
   const manifest = loadManifest("../packages/portaless-provenance-audit/manifest.json");
   const res = validateManifest(manifest);
   assert.deepEqual(res.errors, []);
@@ -46,19 +46,20 @@ test("validateManifest del SDK v0.3.0 pasa en verde para portaless-provenance-au
   assert.equal(manifest.engines.portaless, "^2.3.7");
 });
 
-test("validateManifest del SDK v0.3.0 pasa en verde para portaless-provenance-badge", () => {
+test("validateManifest del SDK v0.3.1 pasa en verde para portaless-provenance-badge", () => {
   const manifest = loadManifest("../packages/portaless-provenance-badge/manifest.json");
   const res = validateManifest(manifest);
   assert.deepEqual(res.errors, []);
   assert.equal(res.valid, true);
+  // mínimo privilegio con SDK v0.3.1: solo site:identity:read
   assert.deepEqual(
     manifest.requestedCapabilities.map((c) => c.id),
-    ["content:read"]
+    ["site:identity:read"]
   );
-  assert.equal(manifest.engines.portaless, ">=2.4.1");
+  assert.equal(manifest.engines.portaless, ">=2.4.2");
 });
 
-test("validateManifest del SDK v0.3.0 pasa en verde para portaless-ecom-offer", () => {
+test("validateManifest del SDK v0.3.1 pasa en verde para portaless-ecom-offer", () => {
   const manifest = loadManifest("../packages/portaless-ecom-offer/manifest.json");
   const res = validateManifest(manifest);
   assert.deepEqual(res.errors, []);

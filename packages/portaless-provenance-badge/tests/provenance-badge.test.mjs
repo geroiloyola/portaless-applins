@@ -32,10 +32,16 @@ async function runInSandbox(payload, capabilities = {}) {
   return { result: norm(res), fetchCalls };
 }
 
-test("manifest.json es válido bajo SDK v0.3.0 y compatible con Core >=2.4.1", () => {
+test("manifest.json es válido bajo SDK v0.3.1, pide site:identity:read y requiere Core >=2.4.2", () => {
   const validation = validateManifest(manifest);
   assert.equal(validation.valid, true, JSON.stringify(validation.errors));
-  assert.equal(isEngineCompatible(manifest.engines.portaless, "2.4.1"), true);
+  assert.deepEqual(
+    manifest.requestedCapabilities.map((c) => c.id),
+    ["site:identity:read"]
+  );
+  assert.equal(manifest.engines.portaless, ">=2.4.2");
+  assert.equal(isEngineCompatible(manifest.engines.portaless, "2.4.2"), true);
+  assert.equal(isEngineCompatible(manifest.engines.portaless, "2.4.1"), false);
   assert.equal(isEngineCompatible(manifest.engines.portaless, "2.3.0"), false);
 });
 

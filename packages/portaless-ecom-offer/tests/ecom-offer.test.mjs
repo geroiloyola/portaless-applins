@@ -47,6 +47,9 @@ async function runInSandbox(payload, capabilities, code = indexSource) {
       return capabilities.commerceCheckout(args);
     };
   }
+  if (capabilities && capabilities.grantedCapabilities !== undefined) {
+    wrapped.grantedCapabilities = capabilities.grantedCapabilities;
+  }
   const factory = vm.runInNewContext(WRAPPER_PREFIX + code + WRAPPER_SUFFIX);
   const completion = factory(payload, console, async () => {
     calls.fetchAllowed += 1;
@@ -176,7 +179,7 @@ test("manifest.json pasa validateManifest del SDK", () => {
   assert.equal(res.valid, true);
   assert.equal(manifest.id, "portaless-ecom-offer");
   assert.equal(manifest.name, "portaless-ecom-offer");
-  assert.equal(manifest.version, "0.1.0");
+  assert.equal(manifest.version, "0.1.1");
   assert.equal(manifest.entry, "index.js");
   assert.equal(manifest.runtime, "javascript");
   assert.deepEqual(
@@ -413,6 +416,112 @@ test("inspect: sin returnPath, commerceCheckout recibe exactamente { offerSlug }
   const { result, calls } = await runInSandbox({ action: "inspect", slug: "pro" }, caps);
   assert.deepEqual(calls.commerceCheckout, [{ offerSlug: "pro" }]);
   assert.equal(result.commerceEnabled, true);
+  assertUiValid(result.ui);
+});
+
+// ---------------------------------------------------------------------------
+// F-06: sobre anidado del host { action, params } (applin-app-controller.ts)
+// ---------------------------------------------------------------------------
+
+test("F-06: inspect con sobre anidado { action: \"inspect\", params: { slug } } → éxito + PASS", async () => {
+  const caps = makeCommerceCapabilities({
+    offersBySlug: { pro: PRO_OFFER },
+    handoffsBySlug: { pro: PRO_HANDOFF },
+  });
+  const { result, calls } = await runInSandbox(
+    { action: "inspect", params: { slug: "pro" } },
+    caps
+  );
+  assert.equal(result.schema, "portaless-ecom-offer/v1");
+  assert.equal(result.commerceEnabled, true);
+  assert.equal(result.error, undefined);
+  assert.equal(result.offer.slug, "pro");
+  assert.equal(result.handoff.humanReviewRequired, true);
+  assert.deepEqual(calls.commerceRead, [{ action: "get_offer", slug: "pro" }]);
+  assert.deepEqual(calls.commerceCheckout, [{ offerSlug: "pro" }]);
+  assertUiValid(result.ui);
+});
+
+test("F-06: sobre anidado con returnPath dentro de params → checkout recibe { offerSlug, returnPath }", async () => {
+  const caps = makeCommerceCapabilities({
+    offersBySlug: { pro: PRO_OFFER },
+    handoffsBySlug: { pro: PRO_HANDOFF },
+  });
+  const { result, calls } = await runInSandbox(
+    {
+      action: "inspect",
+      params: { slug: "pro", returnPath: "/admin/plugins/app/?id=portaless-ecom-offer" },
+    },
+    caps
+  );
+  assert.equal(result.commerceEnabled, true);
+  assert.deepEqual(calls.commerceCheckout, [
+    { offerSlug: "pro", returnPath: "/admin/plugins/app/?id=portaless-ecom-offer" },
+  ]);
+  assertUiValid(result.ui);
+});
+
+test("F-06: sobre anidado sin slug → INVALID_SLUG limpio + PASS", async () => {
+  const caps = makeCommerceCapabilities({
+    offersBySlug: { pro: PRO_OFFER },
+    handoffsBySlug: { pro: PRO_HANDOFF },
+  });
+  const { result, calls } = await runInSandbox({ action: "inspect", params: {} }, caps);
+  assert.equal(result.error.code, "INVALID_SLUG");
+  assert.equal(calls.commerceRead.length, 0);
+  assertUiValid(result.ui);
+});
+
+// ---------------------------------------------------------------------------
+// F-12: capacidad denegada → CAPABILITY_DENIED (no BACKEND_ERROR genérico)
+// ---------------------------------------------------------------------------
+
+test("F-12: error CAPABILITY_DENIED del backend → código CAPABILITY_DENIED + callout claro + PASS", async () => {
+  const err = new Error("capability denied by site policy");
+  err.code = "CAPABILITY_DENIED";
+  const caps = makeCommerceCapabilities({ getErrors: { pro: err } });
+  const { result, calls } = await runInSandbox({ action: "inspect", params: { slug: "pro" } }, caps);
+  assert.equal(result.error.code, "CAPABILITY_DENIED");
+  assert.equal(calls.commerceCheckout.length, 0);
+  const serialized = JSON.stringify(result);
+  assert.equal(serialized.includes("site policy"), false, "no expone el mensaje crudo");
+  assertUiValid(result.ui);
+  const callout = result.ui.blocks.find((b) => b.type === "callout");
+  assert.equal(callout.tone, "warn");
+  assert.match(callout.body.es, /no ha concedido las capacidades/);
+});
+
+test("F-12: mensaje 'no concedida' → CAPABILITY_DENIED en overview + PASS", async () => {
+  const err = new Error("capability commerce:read no concedida al plugin");
+  const caps = makeCommerceCapabilities({ listError: err });
+  const { result } = await runInSandbox({}, caps);
+  assert.equal(result.error.code, "CAPABILITY_DENIED");
+  assertUiValid(result.ui);
+});
+
+test("F-12: grantedCapabilities sin commerce → CAPABILITY_DENIED fail-closed sin llamar backends", async () => {
+  const caps = makeCommerceCapabilities({
+    offers: [PRO_OFFER],
+    offersBySlug: { pro: PRO_OFFER },
+    handoffsBySlug: { pro: PRO_HANDOFF },
+  });
+  caps.grantedCapabilities = ["content:read"];
+  const { result, calls } = await runInSandbox({ action: "inspect", params: { slug: "pro" } }, caps);
+  assert.equal(result.error.code, "CAPABILITY_DENIED");
+  assert.equal(calls.commerceRead.length, 0);
+  assert.equal(calls.commerceCheckout.length, 0);
+  assertUiValid(result.ui);
+});
+
+test("F-12: grantedCapabilities con commerce concedidas → ejecución normal", async () => {
+  const caps = makeCommerceCapabilities({
+    offersBySlug: { pro: PRO_OFFER },
+    handoffsBySlug: { pro: PRO_HANDOFF },
+  });
+  caps.grantedCapabilities = { "commerce:read": true, "commerce:checkout": true };
+  const { result } = await runInSandbox({ action: "inspect", params: { slug: "pro" } }, caps);
+  assert.equal(result.commerceEnabled, true);
+  assert.equal(result.offer.slug, "pro");
   assertUiValid(result.ui);
 });
 

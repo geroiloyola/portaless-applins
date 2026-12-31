@@ -114,7 +114,7 @@ test("manifest.json pasa validateManifest del SDK", () => {
   assert.deepEqual(res.errors, []);
   assert.equal(res.valid, true);
   assert.equal(manifest.id, "portaless-provenance-audit");
-  assert.equal(manifest.version, "0.2.0");
+  assert.equal(manifest.version, "0.2.1");
   assert.equal(manifest.entry, "index.js");
   assert.equal(manifest.runtime, "javascript");
   assert.deepEqual(
@@ -184,6 +184,8 @@ test("auditoría: páginas con y sin procedencia/APWC → verified false siempre
     backendErrors: 0,
     withDeclaredProvenance: 1,
     withApwc: 2,
+    truncated: false,
+    omitted: 0,
   });
   assert.equal(report.pages.length, 3);
 
@@ -230,6 +232,8 @@ test("auditoría: distingue not_found de backend_error sin volcar mensajes ni st
     backendErrors: 1,
     withDeclaredProvenance: 0,
     withApwc: 0,
+    truncated: false,
+    omitted: 0,
   });
   const [gone, down, missing] = report.pages;
   assert.deepEqual(gone, { slug: "gone", status: "not_found" });
@@ -299,6 +303,8 @@ test("auditoría: slugs ausentes o no-array → informe vacío válido (requeste
     backendErrors: 0,
     withDeclaredProvenance: 0,
     withApwc: 0,
+    truncated: false,
+    omitted: 0,
   });
   assert.deepEqual(report.pages, []);
 
@@ -307,7 +313,7 @@ test("auditoría: slugs ausentes o no-array → informe vacío válido (requeste
   assert.deepEqual(report2.pages, []);
 });
 
-test("auditoría: el informe serializado (ui incluido) queda muy por debajo del tope de 64 KiB", async () => {
+test("auditoría: el informe serializado (ui incluido) queda por debajo del presupuesto de 60 KiB en bytes UTF-8", async () => {
   const pages = {};
   const slugs = [];
   for (let i = 0; i < 50; i++) {
@@ -323,15 +329,94 @@ test("auditoría: el informe serializado (ui incluido) queda muy por debajo del 
   const caps = makeCapabilities(pages);
   const { result: report, calls } = await runInSandbox({ slugs }, caps);
   const serialized = JSON.stringify(report);
-  assert.ok(serialized.length < 64 * 1024, `report too big: ${serialized.length}`);
-  assert.ok(serialized.length <= 48 * 1024, `report above internal cap: ${serialized.length}`);
-  assert.equal(JSON.stringify(calls.storageWrite[0].value).length, serialized.length);
+  const bytes = Buffer.byteLength(serialized, "utf8");
+  assert.ok(bytes < 64 * 1024, `report too big: ${bytes} bytes`);
+  assert.ok(bytes <= 60 * 1024, `report above internal cap: ${bytes} bytes`);
+  assert.equal(Buffer.byteLength(JSON.stringify(calls.storageWrite[0].value), "utf8"), bytes);
   assert.ok(report.pages[0].title.length <= 160);
   assert.ok(report.pages[0].publicationId.length <= 128);
 });
 
 // ---------------------------------------------------------------------------
-// portaless-ui/v1 admin surface (v0.2.0)
+// F-10 / F-11: presupuesto real en bytes UTF-8 y poda visible
+// ---------------------------------------------------------------------------
+
+/** Adversarial max-size CJK content: every bounded field at its cap. */
+function makeCjkPages(count) {
+  const pages = {};
+  const slugs = [];
+  for (let i = 0; i < count; i++) {
+    const slug = "界".repeat(120) + "-" + i; // 122 chars, unique, <= 128
+    pages[slug] = {
+      title: "界".repeat(160),
+      publicationId: "界".repeat(128),
+      provenance: { type: "界".repeat(64) },
+      apwc: { code: "x", contentHash: "h", previousHash: "p" },
+    };
+    slugs.push(slug);
+  }
+  return { pages, slugs };
+}
+
+test("F-10: 50 slugs con CJK '界' → Buffer.byteLength(JSON.stringify(report)) <= 65536 siempre", async () => {
+  const { pages, slugs } = makeCjkPages(50);
+  const caps = makeCapabilities(pages);
+  const { result: report, calls } = await runInSandbox({ slugs }, caps);
+  const bytes = Buffer.byteLength(JSON.stringify(report), "utf8");
+  assert.ok(bytes <= 65536, `report exceeds 64 KiB: ${bytes} bytes`);
+  assert.ok(bytes <= 60 * 1024, `report exceeds 60 KiB budget: ${bytes} bytes`);
+  // lo persistido es exactamente lo devuelto
+  assert.equal(
+    Buffer.byteLength(JSON.stringify(calls.storageWrite[0].value), "utf8"),
+    bytes
+  );
+  // con texto multibyte la cuenta UTF-16 subestimaría ~3x: la poda debe
+  // haber actuar si hace falta (ver test F-11)
+  assert.equal(report.summary.requested, 50);
+});
+
+test("F-11: poda por límite de almacenamiento → summary.truncated/omitted + callout warn + UI válida", async () => {
+  const { pages, slugs } = makeCjkPages(50);
+  const caps = makeCapabilities(pages);
+  const { result: report } = await runInSandbox({ slugs }, caps);
+
+  // el contenido CJK adversarial supera el presupuesto → hubo poda
+  assert.equal(report.summary.truncated, true);
+  assert.ok(report.summary.omitted > 0, "expected omitted > 0");
+  assert.equal(report.summary.omitted, report.summary.requested - report.pages.length);
+  assert.ok(report.pages.length < 50);
+
+  // callout warn indicando cuántas páginas se omitieron
+  const warnCallout = report.ui.blocks.find(
+    (b) => b.type === "callout" && b.tone === "warn"
+  );
+  assert.ok(warnCallout, "expected a warn callout");
+  assert.match(warnCallout.body.es, new RegExp(String(report.summary.omitted)));
+  assert.deepEqual(Object.keys(warnCallout.body).sort(), ["en", "es", "pt", "zh"]);
+
+  // la superficie sigue validando contra el contrato portaless-ui/v1
+  const validation = validateUiSurface(report.ui);
+  assert.deepEqual(validation.errors, []);
+  assert.equal(validation.valid, true);
+
+  // y el informe podado respeta el presupuesto en bytes reales
+  assert.ok(Buffer.byteLength(JSON.stringify(report), "utf8") <= 60 * 1024);
+});
+
+test("F-11: sin poda → summary.truncated false, omitted 0 y sin callout warn", async () => {
+  const caps = makeCapabilities({ a: { title: "A" }, b: { title: "B" } });
+  const { result: report } = await runInSandbox({ slugs: ["a", "b"] }, caps);
+  assert.equal(report.summary.truncated, false);
+  assert.equal(report.summary.omitted, 0);
+  const warnCallouts = report.ui.blocks.filter(
+    (b) => b.type === "callout" && b.tone === "warn"
+  );
+  assert.equal(warnCallouts.length, 0);
+  assert.equal(validateUiSurface(report.ui).valid, true);
+});
+
+// ---------------------------------------------------------------------------
+// portaless-ui/v1 admin surface (v0.2.1)
 // ---------------------------------------------------------------------------
 
 test("ui: validateUiSurface del SDK pasa en verde (surface admin, con páginas)", async () => {

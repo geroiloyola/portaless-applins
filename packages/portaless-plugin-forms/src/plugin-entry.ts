@@ -306,17 +306,76 @@ export default {
 };
 
 /**
- * Sandbox entry point (v0.2.0): the built `dist/plugin-entry.js` is a classic
+ * Admin-console envelope dispatched by applin-app-controller.ts:
+ *   runPlugin({ action: dispatch.actionId, params: dispatch.params })
+ * where `params` are the rowParams the renderer builds from the
+ * portaless-ui/v1 table column keys (F-07: the inbox table includes `id`).
+ */
+export interface FormsConsoleEnvelope {
+  action: string;
+  params?: Record<string, unknown>;
+}
+
+/**
+ * F-12: actionIds emitted by the portaless-ui/v1 inbox rowActions, mapped to
+ * the canonical PluginActionPayload actions. run.js already guards these
+ * console actions with an admin session, so a missing role defaults to
+ * "admin" in this authenticated handler context; an explicit role is
+ * preserved and assertRolePermission stays fail-closed (e.g. "viewer"
+ * cannot moderate or delete).
+ */
+const CONSOLE_ACTION_MAP: Record<
+  string,
+  { action: "moderateSubmission"; toStatus: SubmissionStatus } | { action: "deleteSubmission" }
+> = {
+  "approve-submission": { action: "moderateSubmission", toStatus: "read" },
+  "mark-spam": { action: "moderateSubmission", toStatus: "spam" },
+  "delete-submission": { action: "deleteSubmission" },
+};
+
+/**
+ * Normalizes sandbox payloads to the canonical PluginActionPayload:
+ * unpacks { action, params } envelopes sent by the admin console (flat
+ * payloads keep working unchanged) and maps the console rowAction
+ * actionIds (approve-submission / mark-spam / delete-submission).
+ */
+function normalizeConsolePayload(payload: unknown): PluginActionPayload {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error(`Acción desconocida en @portaless/plugin-forms`);
+  }
+  const envelope = payload as Record<string, unknown>;
+  const action = typeof envelope.action === "string" ? envelope.action : "";
+  const params: Record<string, unknown> =
+    envelope.params && typeof envelope.params === "object" && !Array.isArray(envelope.params)
+      ? (envelope.params as Record<string, unknown>)
+      : envelope;
+
+  const mapped = CONSOLE_ACTION_MAP[action];
+  if (mapped) {
+    const role = typeof params.role === "string" ? (params.role as FormsRole) : "admin";
+    const id = typeof params.id === "string" ? params.id : "";
+    if (mapped.action === "moderateSubmission") {
+      return { action: "moderateSubmission", role, id, toStatus: mapped.toStatus };
+    }
+    return { action: "deleteSubmission", role, id };
+  }
+
+  return { ...params, action } as unknown as PluginActionPayload;
+}
+
+/**
+ * Sandbox entry point (v0.2.1): the built `dist/plugin-entry.js` is a classic
  * script (0 import / 0 export statements) whose last line is
  *   return PortalessForms.handleFormsPlugin(payload, { capabilities });
  * inside the node-isolated-vm wrapper
  *   (async function(payload, console, fetchAllowed, capabilities) { ... }).
- * It adapts the injected `capabilities` object to the PluginExecutionContext
- * and returns the resulting promise — all previous actions plus
- * `renderUiSurface` (portaless-ui/v1) included.
+ * It adapts the injected `capabilities` object to the PluginExecutionContext,
+ * normalizes admin-console envelopes { action, params } (F-12) and returns
+ * the resulting promise — all previous actions plus `renderUiSurface`
+ * (portaless-ui/v1) included.
  */
 export async function handleFormsPlugin(
-  payload: PluginActionPayload,
+  payload: PluginActionPayload | FormsConsoleEnvelope,
   deps: { capabilities: SandboxCapabilities }
 ): Promise<unknown> {
   const capabilities = deps?.capabilities ?? {};
@@ -341,5 +400,5 @@ export async function handleFormsPlugin(
       },
     },
   };
-  return handlePluginAction(payload, ctx);
+  return handlePluginAction(normalizeConsolePayload(payload), ctx);
 }

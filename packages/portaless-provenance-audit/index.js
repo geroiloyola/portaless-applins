@@ -1,5 +1,5 @@
 /**
- * portaless-provenance-audit — Official Applin (egress: none), v0.2.0.
+ * portaless-provenance-audit — Official Applin (egress: none), v0.2.1.
  *
  * SANDBOX ENTRY CONTRACT: this file contains NO import and NO export
  * statements. The Portaless sandbox (node-isolated-vm) wraps this file in
@@ -37,7 +37,10 @@ const MAX_TITLE_LEN = 160;
 const MAX_PUBLICATION_ID_LEN = 128;
 const MAX_PROVENANCE_LEN = 64;
 const MAX_ERROR_CODE_LEN = 64;
-const MAX_REPORT_BYTES = 48 * 1024;
+// F-10: real UTF-8 byte budget for the serialized report (ui included).
+// 60 KiB keeps a safe margin under the 64 KiB per-value cap of
+// PluginStorageStore; the trim loop below is the hard guarantee.
+const MAX_REPORT_BYTES = 60 * 1024;
 
 const VERIFICATION_NOTE =
   "Resumen de metadatos declarados en PageStore. No verifica firmas criptográficas, DNS _apw ni sellos temporales.";
@@ -52,6 +55,45 @@ function cleanText(value, max) {
   const cleaned = value.replace(/[\u0000-\u001F\u007F]/g, "").trim();
   if (cleaned.length === 0) return null;
   return cleaned.length > max ? cleaned.slice(0, max) : cleaned;
+}
+
+/**
+ * F-10: real UTF-8 byte length of a string. Uses TextEncoder when the
+ * host provides it, with a pure-JS codepoint/surrogate fallback so the
+ * guarantee never depends on external globals (JSON.stringify(...).length
+ * counts UTF-16 code units and underestimates multibyte text ~3x).
+ * Lone surrogates are counted as U+FFFD (3 bytes), matching both
+ * TextEncoder and well-formed JSON.stringify escaping.
+ */
+function utf8ByteLength(str) {
+  if (typeof TextEncoder === "function") {
+    try {
+      return new TextEncoder().encode(str).length;
+    } catch (_err) {
+      // Fall through to the pure implementation.
+    }
+  }
+  let bytes = 0;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+      const next = str.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      // BMP codepoint or lone surrogate (encoded as U+FFFD, 3 bytes).
+      bytes += 3;
+    }
+  }
+  return bytes;
 }
 
 /**
@@ -113,6 +155,9 @@ function summarizePages(pages, requested) {
     backendErrors: 0,
     withDeclaredProvenance: 0,
     withApwc: 0,
+    // F-11: storage-limit pruning is surfaced in the summary.
+    truncated: pages.length < requested,
+    omitted: requested - pages.length,
   };
   for (const page of pages) {
     if (page.status === "ok") {
@@ -221,6 +266,21 @@ function buildReportUi(report) {
     },
   ];
 
+  // F-11: warn callout when the storage limit forced page pruning.
+  if (s.truncated) {
+    blocks.push({
+      type: "callout",
+      tone: "warn",
+      title: L("Report truncated", "Informe truncado", "报告已截断", "Relatório truncado"),
+      body: L(
+        "Storage limit reached: " + s.omitted + " page(s) were omitted from this report.",
+        "Límite de almacenamiento alcanzado: se omitieron " + s.omitted + " página(s) de este informe.",
+        "已达到存储限制：本报告省略了 " + s.omitted + " 页。",
+        "Limite de armazenamento atingido: " + s.omitted + " página(s) foram omitidas deste relatório."
+      ),
+    });
+  }
+
   if (report.pages.length === 0) {
     blocks.push({
       type: "empty",
@@ -305,12 +365,14 @@ async function main() {
   };
   report.ui = buildReportUi(report);
 
-  // Hard guarantee: the serialized report (ui included) stays well below the
-  // 64 KiB per-value storage cap, even under adversarial escaping. Trailing
-  // pages are dropped deterministically; summary and ui are recomputed.
+  // Hard guarantee (F-10): the serialized report (ui included) stays within
+  // the 60 KiB UTF-8 byte budget — a safe margin under the 64 KiB per-value
+  // storage cap — even under adversarial multibyte text. Trailing pages are
+  // dropped deterministically; summary and ui are recomputed (F-11 surfaces
+  // the pruning as summary.truncated/omitted plus a warn callout).
   while (
     report.pages.length > 0 &&
-    JSON.stringify(report).length > MAX_REPORT_BYTES
+    utf8ByteLength(JSON.stringify(report)) > MAX_REPORT_BYTES
   ) {
     report.pages.pop();
     report.summary = summarizePages(report.pages, slugs.length);

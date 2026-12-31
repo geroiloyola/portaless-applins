@@ -1,5 +1,5 @@
 /**
- * portaless-ecom-offer — Official Applin (egress: none), v0.1.0.
+ * portaless-ecom-offer — Official Applin (egress: none), v0.1.1.
  * Primera Applin de comercio sobre M-20 (Core v2.4.0+, M-20B).
  *
  * PRINCIPIO ARQUITECTÓNICO: 0 pasarelas hardcodeadas y 0 PII. Este Applin
@@ -98,6 +98,31 @@ function isOfferNotFound(err) {
   if (err && typeof err === "object" && err.code === "OFFER_NOT_FOUND") return true;
   const message = err && typeof err.message === "string" ? err.message : String(err ?? "");
   return /OFFER_NOT_FOUND|no existe o esta inactiva|not[ _-]?found/i.test(message);
+}
+
+/** True when the Core reports a denied capability grant (F-12). */
+function isCapabilityDenied(err) {
+  if (err && typeof err === "object") {
+    const code = err.code ?? err.statusCode ?? err.status;
+    if (code === "CAPABILITY_DENIED" || code === "capability_denied") return true;
+  }
+  const message = err && typeof err.message === "string" ? err.message : String(err ?? "");
+  return /CAPABILITY_DENIED|capability[ _-]?denied|no concedida|not[ _-]?granted/i.test(message);
+}
+
+/**
+ * Granted capability ids when the Core injects capabilities.grantedCapabilities
+ * (array of ids or map id → truthy). Null when the host does not provide it.
+ */
+function grantedCapabilityIds(caps) {
+  const granted = caps && typeof caps === "object" ? caps.grantedCapabilities : undefined;
+  if (Array.isArray(granted)) {
+    return granted.filter((id) => typeof id === "string");
+  }
+  if (granted && typeof granted === "object") {
+    return Object.keys(granted).filter((id) => granted[id]);
+  }
+  return null;
 }
 
 /**
@@ -283,6 +308,13 @@ function errorBodyFor(code) {
         "El sitio configuró una URL de cobro no segura para esta oferta; debe corregirla antes de poder entregar el handoff.",
         "站点为此优惠配置了不安全的结账 URL；站点必须先修复才能移交结账。",
         "O site configurou uma URL de checkout insegura para esta oferta; deve corrigi-la antes de entregar o handoff."
+      );
+    case "CAPABILITY_DENIED":
+      return L(
+        "The site has not granted the commerce capabilities (commerce:read / commerce:checkout) to this Applin. The administrator must grant them in the site settings.",
+        "El sitio no ha concedido las capacidades de comercio (commerce:read / commerce:checkout) a este Applin. El administrador debe concederlas en la configuración del sitio.",
+        "站点尚未向此 Applin 授予商业能力（commerce:read / commerce:checkout）。管理员必须在站点设置中授予这些能力。",
+        "O site não concedeu as capacidades de comércio (commerce:read / commerce:checkout) a este Applin. O administrador deve concedê-las nas configurações do site."
       );
     default:
       return L(
@@ -512,6 +544,9 @@ async function overview(caps) {
     if (isCommerceDisabled(err)) {
       return { schema: RESULT_SCHEMA, commerceEnabled: false, ui: disabledUi() };
     }
+    if (isCapabilityDenied(err)) {
+      return errorResult("CAPABILITY_DENIED", errorBodyFor("CAPABILITY_DENIED"));
+    }
     const code = boundedCode(err, "BACKEND_ERROR");
     return errorResult(code, errorBodyFor(code));
   }
@@ -578,6 +613,9 @@ async function inspect(caps, p) {
     if (isCommerceDisabled(err)) {
       return { schema: RESULT_SCHEMA, commerceEnabled: false, ui: disabledUi() };
     }
+    if (isCapabilityDenied(err)) {
+      return errorResult("CAPABILITY_DENIED", errorBodyFor("CAPABILITY_DENIED"));
+    }
     const code = isOfferNotFound(err) ? "OFFER_NOT_FOUND" : boundedCode(err, "BACKEND_ERROR");
     return errorResult(code, errorBodyFor(code));
   }
@@ -598,6 +636,9 @@ async function inspect(caps, p) {
   } catch (err) {
     if (isCommerceDisabled(err)) {
       return { schema: RESULT_SCHEMA, commerceEnabled: false, ui: disabledUi() };
+    }
+    if (isCapabilityDenied(err)) {
+      return errorResult("CAPABILITY_DENIED", errorBodyFor("CAPABILITY_DENIED"));
     }
     const code = isOfferNotFound(err)
       ? "OFFER_NOT_FOUND"
@@ -624,11 +665,26 @@ async function main() {
     typeof payload !== "undefined" && payload && typeof payload === "object" ? payload : {};
   const caps = typeof capabilities !== "undefined" ? capabilities : {};
 
+  // F-06: the host may send an envelope { action, params: { ... } }
+  // (applin-app-controller.ts) or a flat payload; read the action params
+  // (slug, returnPath) from either shape.
+  const params = p && p.params && typeof p.params === "object" ? p.params : p;
+
+  // F-12: fail-closed when the Core advertises grantedCapabilities and the
+  // commerce capabilities were not granted to this Applin.
+  const granted = grantedCapabilityIds(caps);
+  if (
+    granted &&
+    (!granted.includes("commerce:read") || !granted.includes("commerce:checkout"))
+  ) {
+    return errorResult("CAPABILITY_DENIED", errorBodyFor("CAPABILITY_DENIED"));
+  }
+
   requireCommerceCapabilities(caps);
 
   const action = typeof p.action === "string" ? p.action : "overview";
   if (action === "inspect") {
-    return inspect(caps, p);
+    return inspect(caps, params);
   }
   if (action !== "overview") {
     return errorResult("INVALID_ACTION", L(

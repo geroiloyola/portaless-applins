@@ -141,6 +141,7 @@ export type FormsUiBlock = {
         key: string;
         label: FormsUiLocalizedText;
         numeric?: boolean;
+        mono?: boolean;
     }>;
     rows: Array<Record<string, string | number | boolean | null>>;
     rowActions?: FormsUiActionItem[];

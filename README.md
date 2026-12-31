@@ -9,11 +9,12 @@ Official hybrid-signed (`Ed25519 + ML-DSA-65`) Applins catalog (`portaless-appli
 | Applin | Version | Capabilities | Egress | License | Signature |
 |---|---|---|---|---|---|
 | `portaless-reading-badge` | `1.1.0` | `content:read` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
-| `portaless-plugin-forms` | `0.2.0` | `storage:read`, `storage:write` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
-| `portaless-provenance-audit` | `0.2.0` | `content:read`, `storage:read`, `storage:write` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
-| `portaless-ecom-offer` | `0.1.0` | `commerce:read`, `commerce:checkout` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
+| `portaless-plugin-forms` | `0.2.1` | `storage:read`, `storage:write` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
+| `portaless-provenance-audit` | `0.2.1` | `content:read`, `storage:read`, `storage:write` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
+| `portaless-ecom-offer` | `0.1.1` | `commerce:read`, `commerce:checkout` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
+| `portaless-provenance-badge` | `0.1.0` | `site:identity:read` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
 
-All four packages live in this monorepo under [`packages/`](./packages) and are distributed as deterministic tarballs from `public/packages/`. Their sandbox entries are classic scripts (0 `import`/`export` statements) executed inside the node-isolated-vm wrapper `(async function(payload, console, fetchAllowed, capabilities) { ... })`; `portaless-plugin-forms`, `portaless-provenance-audit` and `portaless-ecom-offer` also emit `portaless-ui/v1` declarative UI surfaces. `portaless-ecom-offer` requires Core `>= 2.4.0` (M-20B commerce) and is gateway-agnostic: zero embedded payment processors, zero PII.
+All five packages live in this monorepo under [`packages/`](./packages) and are distributed as deterministic tarballs from `public/packages/`. Their sandbox entries are classic scripts (0 `import`/`export` statements) executed inside the node-isolated-vm wrapper `(async function(payload, console, fetchAllowed, capabilities) { ... })`; `portaless-plugin-forms`, `portaless-provenance-audit` and `portaless-ecom-offer` also emit `portaless-ui/v1` declarative UI surfaces. `portaless-ecom-offer` requires Core `>= 2.4.0` (M-20B commerce) and is gateway-agnostic: zero embedded payment processors, zero PII.
 
 ## Subscribe from `/admin/plugins`
 

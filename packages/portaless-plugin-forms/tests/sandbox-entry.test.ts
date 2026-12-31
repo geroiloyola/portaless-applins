@@ -190,3 +190,122 @@ describe("sandbox entry (node-isolated-vm wrapper exacto) — dist/plugin-entry.
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// F-07 / F-12: consola admin sobre dist/plugin-entry.js (working tree) bajo
+// el wrapper literal de node-isolated-vm.
+// ---------------------------------------------------------------------------
+
+describe("F-07/F-12: acciones de consola admin (dist/plugin-entry.js, wrapper literal)", () => {
+  function workingTreeEntryCode(): string {
+    return fs.readFileSync(path.join(ROOT_DIR, "dist", "plugin-entry.js"), "utf8");
+  }
+
+  function makeSubmission(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "sub-1",
+      formId: "contact-us",
+      name: "Ada Lovelace",
+      email: "ada@example.com",
+      subject: "Consulta",
+      message: "Hola equipo de Portaless.",
+      extra: {},
+      status: "unread",
+      spamSignals: [],
+      createdAt: "2026-11-28T12:00:00.000Z",
+      updatedAt: "2026-11-28T12:00:00.000Z",
+      ...overrides,
+    };
+  }
+
+  it("F-07: renderUiSurface admin emite la columna id (rowParams propaga id a las rowActions)", async () => {
+    const capabilities = makeCapabilities([makeSubmission({ id: "sub-9" })]);
+    const { result, fetchCalls } = await runEntryInWrapper(workingTreeEntryCode(), {
+      payload: { action: "renderUiSurface", view: "admin" },
+      capabilities,
+    });
+    const res = result as { ok: boolean; ui: { blocks: Array<Record<string, unknown>> } };
+    expect(res.ok).toBe(true);
+    const table = res.ui.blocks.find((b) => b.type === "table") as {
+      columns: Array<{ key: string }>;
+      rows: Array<Record<string, unknown>>;
+    };
+    expect(table.columns.map((c) => c.key)).toContain("id");
+    expect(table.rows[0].id).toBe("sub-9");
+    expect(validateUiSurface(res.ui).valid).toBe(true);
+    expect(fetchCalls).toBe(0);
+  });
+
+  it("F-12: { action: \"approve-submission\", params: { id } } modera a read sin rol del cliente", async () => {
+    const capabilities = makeCapabilities([makeSubmission({ id: "sub-1", status: "unread" })]);
+    const { result, fetchCalls } = await runEntryInWrapper(workingTreeEntryCode(), {
+      payload: { action: "approve-submission", params: { id: "sub-1" } },
+      capabilities,
+    });
+    const res = result as { statusCode: number; submission: { id: string; status: string } };
+    expect(res.statusCode).toBe(200);
+    expect(res.submission.id).toBe("sub-1");
+    expect(res.submission.status).toBe("read");
+    const stored = capabilities._store.get("forms:submissions:v1") as Array<{ status: string }>;
+    expect(stored[0].status).toBe("read");
+    expect(fetchCalls).toBe(0);
+  });
+
+  it("F-12: { action: \"mark-spam\", params: { id } } modera a spam sin rol del cliente", async () => {
+    const capabilities = makeCapabilities([makeSubmission({ id: "sub-2", status: "unread" })]);
+    const { result } = await runEntryInWrapper(workingTreeEntryCode(), {
+      payload: { action: "mark-spam", params: { id: "sub-2" } },
+      capabilities,
+    });
+    const res = result as { statusCode: number; submission: { id: string; status: string } };
+    expect(res.statusCode).toBe(200);
+    expect(res.submission.status).toBe("spam");
+  });
+
+  it("F-12: { action: \"delete-submission\", params: { id } } elimina el envío sin rol del cliente", async () => {
+    const capabilities = makeCapabilities([
+      makeSubmission({ id: "sub-3" }),
+      makeSubmission({ id: "sub-4" }),
+    ]);
+    const { result } = await runEntryInWrapper(workingTreeEntryCode(), {
+      payload: { action: "delete-submission", params: { id: "sub-3" } },
+      capabilities,
+    });
+    const res = result as { statusCode: number; deleted: boolean; id: string };
+    expect(res.statusCode).toBe(200);
+    expect(res.deleted).toBe(true);
+    expect(res.id).toBe("sub-3");
+    const stored = capabilities._store.get("forms:submissions:v1") as Array<{ id: string }>;
+    expect(stored.map((s) => s.id)).toEqual(["sub-4"]);
+  });
+
+  it("F-12: rol explícito sin permiso (viewer) sigue fail-closed con ForbiddenError", async () => {
+    const capabilities = makeCapabilities([makeSubmission({ id: "sub-5" })]);
+    await expect(
+      runEntryInWrapper(workingTreeEntryCode(), {
+        payload: { action: "approve-submission", params: { id: "sub-5", role: "viewer" } },
+        capabilities,
+      })
+    ).rejects.toThrow(/viewer/);
+    await expect(
+      runEntryInWrapper(workingTreeEntryCode(), {
+        payload: { action: "delete-submission", params: { id: "sub-5", role: "viewer" } },
+        capabilities,
+      })
+    ).rejects.toThrow(/viewer/);
+    // el envío sigue intacto
+    const stored = capabilities._store.get("forms:submissions:v1") as Array<{ status: string }>;
+    expect(stored[0].status).toBe("unread");
+  });
+
+  it("F-12: payload plano canónico (moderateSubmission con rol) sigue funcionando", async () => {
+    const capabilities = makeCapabilities([makeSubmission({ id: "sub-6", status: "unread" })]);
+    const { result } = await runEntryInWrapper(workingTreeEntryCode(), {
+      payload: { action: "moderateSubmission", role: "editor", id: "sub-6", toStatus: "read" },
+      capabilities,
+    });
+    const res = result as { statusCode: number; submission: { status: string } };
+    expect(res.statusCode).toBe(200);
+    expect(res.submission.status).toBe("read");
+  });
+});

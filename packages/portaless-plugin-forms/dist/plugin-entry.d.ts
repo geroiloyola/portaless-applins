@@ -66,15 +66,26 @@ declare const _default: {
 };
 export default _default;
 /**
- * Sandbox entry point (v0.2.0): the built `dist/plugin-entry.js` is a classic
+ * Admin-console envelope dispatched by applin-app-controller.ts:
+ *   runPlugin({ action: dispatch.actionId, params: dispatch.params })
+ * where `params` are the rowParams the renderer builds from the
+ * portaless-ui/v1 table column keys (F-07: the inbox table includes `id`).
+ */
+export interface FormsConsoleEnvelope {
+    action: string;
+    params?: Record<string, unknown>;
+}
+/**
+ * Sandbox entry point (v0.2.1): the built `dist/plugin-entry.js` is a classic
  * script (0 import / 0 export statements) whose last line is
  *   return PortalessForms.handleFormsPlugin(payload, { capabilities });
  * inside the node-isolated-vm wrapper
  *   (async function(payload, console, fetchAllowed, capabilities) { ... }).
- * It adapts the injected `capabilities` object to the PluginExecutionContext
- * and returns the resulting promise — all previous actions plus
- * `renderUiSurface` (portaless-ui/v1) included.
+ * It adapts the injected `capabilities` object to the PluginExecutionContext,
+ * normalizes admin-console envelopes { action, params } (F-12) and returns
+ * the resulting promise — all previous actions plus `renderUiSurface`
+ * (portaless-ui/v1) included.
  */
-export declare function handleFormsPlugin(payload: PluginActionPayload, deps: {
+export declare function handleFormsPlugin(payload: PluginActionPayload | FormsConsoleEnvelope, deps: {
     capabilities: SandboxCapabilities;
 }): Promise<unknown>;
