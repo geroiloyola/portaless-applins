@@ -1,27 +1,36 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
 import { validateManifest, isEngineCompatible } from "@portaless/plugin-sdk";
+import { validateUiSurface } from "@portaless/plugin-sdk/ui";
 
+const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const INDEX_PATH = fileURLToPath(new URL("../index.js", import.meta.url));
 const MANIFEST_PATH = fileURLToPath(new URL("../manifest.json", import.meta.url));
 
 const indexSource = readFileSync(INDEX_PATH, "utf8");
+const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8"));
+
+// Exact node-isolated-vm wrapper: the entry file is inserted verbatim inside
+// (async function(payload, console, fetchAllowed, capabilities) { ... }).
+const WRAPPER_PREFIX = "(async function(payload, console, fetchAllowed, capabilities) {\n";
+const WRAPPER_SUFFIX = "\n})";
 
 /**
- * Isolated harness: runs index.js in a fresh vm context with injected
- * globals (payload, capabilities, fetchAllowed, console), mirroring the
- * isolated-vm sandbox contract. The script's completion value is a Promise.
+ * Isolated harness mirroring node-isolated-vm: the entry literal runs inside
+ * the exact wrapper and is called with the injected globals. Results are
+ * JSON-normalized at the boundary (what a host does when serializing sandbox
+ * output before validating it — cross-realm objects carry a different
+ * Object.prototype).
  */
-async function runInSandbox(payload, capabilities, options = {}) {
+async function runInSandbox(payload, capabilities, code = indexSource) {
   const calls = { readContent: [], storageRead: [], storageWrite: [], fetchAllowed: 0 };
-  // Cross-realm normalization: objects created inside the vm context carry a
-  // different Object.prototype, so strict deep-equal would reject them.
-  // The report and all call args are pure JSON data, so a JSON round-trip at
-  // the harness boundary compares structure, not realm.
   const norm = (value) => JSON.parse(JSON.stringify(value));
   const wrapped = {
     async readContent(args) {
@@ -38,16 +47,11 @@ async function runInSandbox(payload, capabilities, options = {}) {
       return capabilities.storageWrite(normalized);
     },
   };
-  const context = vm.createContext({
-    payload,
-    capabilities: wrapped,
-    fetchAllowed: async () => {
-      calls.fetchAllowed += 1;
-      throw new Error("egress forbidden");
-    },
-    console,
-  });
-  const completion = vm.runInContext(indexSource, context, { timeout: 5000 });
+  const factory = vm.runInNewContext(WRAPPER_PREFIX + code + WRAPPER_SUFFIX);
+  const completion = factory(payload, console, async () => {
+    calls.fetchAllowed += 1;
+    throw new Error("egress forbidden");
+  }, wrapped);
   const result = norm(await completion);
   return { result, calls };
 }
@@ -85,31 +89,44 @@ function makeCapabilities(pagesBySlug, storedReport = null) {
   };
 }
 
+/** Extracts the published tarball and returns { dir, cleanup }. */
+function extractPublishedTarball() {
+  const version = manifest.version;
+  const tarball = join(
+    REPO_ROOT,
+    "public",
+    "packages",
+    manifest.id,
+    version,
+    `${manifest.id}-${version}.tar.gz`
+  );
+  const dir = mkdtempSync(join(tmpdir(), "provenance-audit-tarball-"));
+  execFileSync("tar", ["-xzf", tarball, "-C", dir]);
+  return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
 // ---------------------------------------------------------------------------
 // Manifest
 // ---------------------------------------------------------------------------
 
 test("manifest.json pasa validateManifest del SDK", () => {
-  const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8"));
   const res = validateManifest(manifest);
   assert.deepEqual(res.errors, []);
   assert.equal(res.valid, true);
   assert.equal(manifest.id, "portaless-provenance-audit");
-  assert.equal(manifest.version, "0.1.0");
+  assert.equal(manifest.version, "0.2.0");
   assert.equal(manifest.entry, "index.js");
   assert.equal(manifest.runtime, "javascript");
   assert.deepEqual(
     manifest.requestedCapabilities.map((c) => c.id),
     ["content:read", "storage:read", "storage:write"]
   );
-  // sin capacidades de red: egress none
   const ids = manifest.requestedCapabilities.map((c) => c.id);
   assert.equal(ids.includes("network:fetch"), false);
   assert.equal(ids.includes("email:send"), false);
 });
 
 test("engines ^2.3.7 compatible con 2.3.7, 2.3.8 y 2.4.0 (y no con 2.3.6 ni 3.0.0)", () => {
-  const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8"));
   const range = manifest.engines.portaless;
   assert.equal(range, "^2.3.7");
   assert.equal(isEngineCompatible(range, "2.3.7"), true);
@@ -219,7 +236,6 @@ test("auditoría: distingue not_found de backend_error sin volcar mensajes ni st
   assert.deepEqual(missing, { slug: "missing", status: "not_found" });
   assert.equal(down.status, "backend_error");
   assert.equal(down.errorCode, "ECONNREFUSED");
-  // ningún mensaje de error ni stack trace en el informe
   const serialized = JSON.stringify(report);
   assert.equal(serialized.includes("ECONNREFUSED 10.0.0.9"), false);
   assert.equal(serialized.includes("connect"), false);
@@ -254,8 +270,9 @@ test("auditoría: límite duro de 50 slugs (60 entradas → solo 50 procesadas),
     pages[slug] = { title: `T${i}` };
     slugs.push(slug);
   }
-  // entradas inválidas intercaladas: no-string, vacías, duplicados, over-long
-  slugs.splice(2, 0, 42, "", "   ", null, "slug-0", "x".repeat(200));
+  // "bad\u0000slug" se limpia a "badslug" (válido) — debe existir en el mock
+  pages["badslug"] = { title: "Cleaned" };
+  slugs.splice(2, 0, 42, "", "   ", null, "slug-0", "x".repeat(200), "bad\u0000slug");
   const caps = makeCapabilities(pages);
   const { result: report, calls } = await runInSandbox({ slugs }, caps);
 
@@ -263,12 +280,12 @@ test("auditoría: límite duro de 50 slugs (60 entradas → solo 50 procesadas),
   assert.equal(report.summary.requested, 50);
   assert.equal(report.summary.ok, 50);
   assert.equal(calls.readContent.length, 50);
-  // dedup: slug-0 aparece una sola vez
   const readSlugs = calls.readContent.map((c) => c.slug);
   assert.equal(new Set(readSlugs).size, 50);
   assert.equal(readSlugs.filter((s) => s === "slug-0").length, 1);
-  // over-long ignorado
   assert.equal(readSlugs.some((s) => s.length > 128), false);
+  // el slug con NUL se limpia de caracteres de control
+  assert.equal(readSlugs.some((s) => s.includes("\u0000")), false);
 });
 
 test("auditoría: slugs ausentes o no-array → informe vacío válido (requested 0)", async () => {
@@ -290,12 +307,11 @@ test("auditoría: slugs ausentes o no-array → informe vacío válido (requeste
   assert.deepEqual(report2.pages, []);
 });
 
-test("auditoría: el informe serializado queda muy por debajo del tope de 64 KiB", async () => {
+test("auditoría: el informe serializado (ui incluido) queda muy por debajo del tope de 64 KiB", async () => {
   const pages = {};
   const slugs = [];
   for (let i = 0; i < 50; i++) {
     const slug = `slug-${i}`;
-    // títulos adversariales: largos y con caracteres que inflan el escape JSON
     pages[slug] = {
       title: '"\\\u0001' + "A".repeat(5000),
       publicationId: "B".repeat(5000),
@@ -309,11 +325,104 @@ test("auditoría: el informe serializado queda muy por debajo del tope de 64 KiB
   const serialized = JSON.stringify(report);
   assert.ok(serialized.length < 64 * 1024, `report too big: ${serialized.length}`);
   assert.ok(serialized.length <= 48 * 1024, `report above internal cap: ${serialized.length}`);
-  // lo persistido es exactamente lo devuelto
   assert.equal(JSON.stringify(calls.storageWrite[0].value).length, serialized.length);
-  // los campos acotados se truncaron
   assert.ok(report.pages[0].title.length <= 160);
   assert.ok(report.pages[0].publicationId.length <= 128);
+});
+
+// ---------------------------------------------------------------------------
+// portaless-ui/v1 admin surface (v0.2.0)
+// ---------------------------------------------------------------------------
+
+test("ui: validateUiSurface del SDK pasa en verde (surface admin, con páginas)", async () => {
+  const caps = makeCapabilities({
+    a: { title: "A", provenance: { type: "editorial" }, apwc: { code: "c1" } },
+    b: { title: "B" },
+    gone: null,
+  });
+  const { result: report } = await runInSandbox({ slugs: ["a", "b", "gone"] }, caps);
+  const validation = validateUiSurface(report.ui);
+  assert.deepEqual(validation.errors, []);
+  assert.equal(validation.valid, true);
+
+  assert.equal(report.ui.schema, "portaless-ui/v1");
+  assert.equal(report.ui.surface, "admin");
+  assert.equal(report.ui.pluginId, "portaless-provenance-audit");
+  const types = report.ui.blocks.map((b) => b.type);
+  assert.deepEqual(types, ["heading", "callout", "metrics", "table", "disclosure"]);
+
+  // heading con título y subtítulo honesto en 4 idiomas
+  const heading = report.ui.blocks[0];
+  assert.equal(heading.level, 2);
+  for (const key of ["text", "subtitle"]) {
+    assert.deepEqual(Object.keys(heading[key]).sort(), ["en", "es", "pt", "zh"]);
+  }
+  // callout neutral explicando la honestidad
+  const callout = report.ui.blocks[1];
+  assert.equal(callout.tone, "neutral");
+  assert.match(callout.body.en, /does not verify/i);
+  assert.deepEqual(Object.keys(callout.body).sort(), ["en", "es", "pt", "zh"]);
+  // metrics: solicitadas, OK, con procedencia, con APWC, errores/no encontradas
+  const metrics = report.ui.blocks[2];
+  assert.equal(metrics.items.length, 5);
+  assert.deepEqual(
+    metrics.items.map((i) => i.value),
+    ["3", "2", "1", "1", "1"]
+  );
+  // table: slug, status, provenance, apwc (≤6 cols, ≤100 filas)
+  const table = report.ui.blocks[3];
+  assert.ok(table.columns.length <= 6);
+  assert.ok(table.rows.length <= 100);
+  assert.deepEqual(
+    table.columns.map((c) => c.key),
+    ["slug", "status", "provenance", "apwc"]
+  );
+  assert.equal(table.rows.length, 3);
+  assert.equal(table.rows[0].provenance, "editorial");
+  assert.equal(table.rows[0].apwc, true);
+  assert.equal(table.rows[1].provenance, "—");
+  assert.equal(table.rows[2].status, "not_found");
+  // disclosure tier pro con keyValue (auditedAt, schema, verified "false")
+  const disclosure = report.ui.blocks[4];
+  assert.equal(disclosure.tier, "pro");
+  const kv = disclosure.blocks[0];
+  assert.equal(kv.type, "keyValue");
+  const kvValues = Object.fromEntries(kv.items.map((i) => [i.label.en, i.value]));
+  assert.equal(kvValues["Schema"], "portaless-provenance-audit-report/v1");
+  assert.equal(kvValues["Verified"], "false");
+  assert.match(kvValues["Audited at"], /^\d{4}-/);
+});
+
+test("ui: sin slugs emite bloque empty sereno y sigue validando", async () => {
+  const caps = makeCapabilities({});
+  const { result: report } = await runInSandbox({ slugs: [] }, caps);
+  const validation = validateUiSurface(report.ui);
+  assert.deepEqual(validation.errors, []);
+  assert.equal(validation.valid, true);
+  const types = report.ui.blocks.map((b) => b.type);
+  assert.deepEqual(types, ["heading", "callout", "metrics", "empty", "disclosure"]);
+  const empty = report.ui.blocks[3];
+  assert.deepEqual(Object.keys(empty.title).sort(), ["en", "es", "pt", "zh"]);
+  assert.deepEqual(Object.keys(empty.body).sort(), ["en", "es", "pt", "zh"]);
+});
+
+test("ui: todas las etiquetas localizadas cubren en|es|zh|pt", async () => {
+  const caps = makeCapabilities({ a: { title: "A", provenance: { type: "t" }, apwc: { code: "c" } } });
+  const { result: report } = await runInSandbox({ slugs: ["a"] }, caps);
+  const walk = (node) => {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (node && typeof node === "object") {
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "label" || key === "text" || key === "subtitle" || key === "title" || key === "body" || key === "summary" || key === "caption") {
+          if (value && typeof value === "object") {
+            assert.deepEqual(Object.keys(value).sort(), ["en", "es", "pt", "zh"], `localized ${key}`);
+          }
+        }
+        walk(value);
+      }
+    }
+  };
+  walk(report.ui);
 });
 
 // ---------------------------------------------------------------------------
@@ -351,10 +460,45 @@ test("get_last: sin informe previo devuelve report: null", async () => {
   });
 });
 
-test("flujo completo: auditar persiste y get_last recupera el mismo informe", async () => {
+test("flujo completo: auditar persiste (con ui) y get_last recupera el mismo informe válido", async () => {
   const caps = makeCapabilities({ welcome: { title: "Welcome", provenance: { type: "demo" } } });
   const { result: report } = await runInSandbox({ slugs: ["welcome"] }, caps);
   const { result: cached } = await runInSandbox({ action: "get_last" }, caps);
   assert.equal(cached.cached, true);
   assert.deepEqual(cached.report, report);
+  assert.equal(validateUiSurface(cached.report.ui).valid, true);
+});
+
+// ---------------------------------------------------------------------------
+// Entry real del tarball publicado (wrapper exacto de node-isolated-vm)
+// ---------------------------------------------------------------------------
+
+test("el entry real del .tar.gz publicado: 0 import/export y ejecuta bajo el wrapper exacto", async () => {
+  const { dir, cleanup } = extractPublishedTarball();
+  try {
+    const packedManifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
+    assert.equal(packedManifest.entry, "index.js");
+    const entryCode = readFileSync(join(dir, packedManifest.entry), "utf8");
+
+    // 0 sentencias import / export en el archivo que entra al tarball
+    assert.equal(/^\s*import\s/m.test(entryCode), false);
+    assert.equal(/^\s*export\s/m.test(entryCode), false);
+    assert.equal(/\brequire\s*\(/.test(entryCode), false);
+
+    // ejecución literal bajo el wrapper exacto de node-isolated-vm
+    const caps = makeCapabilities({ hello: { title: "Hello", provenance: { type: "demo" } } });
+    const { result } = await runInSandbox({ slugs: ["hello"] }, caps, entryCode);
+    assert.equal(result.verified, false);
+    assert.equal(result.summary.ok, 1);
+    const validation = validateUiSurface(result.ui);
+    assert.deepEqual(validation.errors, []);
+    assert.equal(validation.valid, true);
+
+    // el manifest empaquetado también valida
+    const manifestCheck = validateManifest(packedManifest);
+    assert.deepEqual(manifestCheck.errors, []);
+    assert.equal(manifestCheck.valid, true);
+  } finally {
+    cleanup();
+  }
 });

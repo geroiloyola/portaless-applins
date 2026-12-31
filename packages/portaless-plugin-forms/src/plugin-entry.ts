@@ -78,6 +78,21 @@ export interface PluginStorageAdapter {
   write(key: string, value: unknown): Promise<void>;
 }
 
+/**
+ * Capabilities object as injected by the Portaless sandbox
+ * (node-isolated-vm wrapper). A capability is considered granted iff the
+ * host injected its handler method.
+ */
+export interface SandboxCapabilities {
+  storageRead?(args: { key: string }): Promise<unknown>;
+  storageWrite?(args: { key: string; value: unknown }): Promise<void>;
+}
+
+const SANDBOX_CAPABILITY_METHODS: ReadonlyArray<readonly [string, PluginCapability]> = [
+  ["storageRead", "storage:read"],
+  ["storageWrite", "storage:write"],
+];
+
 export interface PluginExecutionContext {
   grantedCapabilities: ReadonlySet<string> | readonly string[];
   storage?: PluginStorageAdapter;
@@ -289,3 +304,42 @@ export async function handlePluginAction(
 export default {
   handlePluginAction,
 };
+
+/**
+ * Sandbox entry point (v0.2.0): the built `dist/plugin-entry.js` is a classic
+ * script (0 import / 0 export statements) whose last line is
+ *   return PortalessForms.handleFormsPlugin(payload, { capabilities });
+ * inside the node-isolated-vm wrapper
+ *   (async function(payload, console, fetchAllowed, capabilities) { ... }).
+ * It adapts the injected `capabilities` object to the PluginExecutionContext
+ * and returns the resulting promise — all previous actions plus
+ * `renderUiSurface` (portaless-ui/v1) included.
+ */
+export async function handleFormsPlugin(
+  payload: PluginActionPayload,
+  deps: { capabilities: SandboxCapabilities }
+): Promise<unknown> {
+  const capabilities = deps?.capabilities ?? {};
+  const grantedCapabilities = SANDBOX_CAPABILITY_METHODS.filter(
+    ([method]) => typeof (capabilities as Record<string, unknown>)[method] === "function"
+  ).map(([, capability]) => capability);
+
+  const ctx: PluginExecutionContext = {
+    grantedCapabilities,
+    storage: {
+      read: (key: string) => {
+        if (typeof capabilities.storageRead !== "function") {
+          throw new ForbiddenError('Capacidad requerida no concedida: "storage:read".');
+        }
+        return capabilities.storageRead({ key });
+      },
+      write: (key: string, value: unknown) => {
+        if (typeof capabilities.storageWrite !== "function") {
+          throw new ForbiddenError('Capacidad requerida no concedida: "storage:write".');
+        }
+        return capabilities.storageWrite({ key, value });
+      },
+    },
+  };
+  return handlePluginAction(payload, ctx);
+}

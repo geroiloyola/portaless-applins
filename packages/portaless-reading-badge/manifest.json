@@ -1,7 +1,7 @@
 {
   "id": "portaless-reading-badge",
   "name": "Portaless Reading Badge",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "entry": "index.js",
   "runtime": "javascript",
   "engines": {

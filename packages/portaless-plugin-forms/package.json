@@ -1,6 +1,6 @@
 {
   "name": "@portaless/plugin-forms",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Bandeja de Formularios oficial para Portaless: validación estricta, anti-spam sin CAPTCHA, exportación CSV segura y contrato HTML compatible con CSP A-07.",
   "license": "MIT",
   "author": "Gerardo Loyola",
@@ -23,17 +23,18 @@
     "did-key"
   ],
   "type": "module",
-  "main": "./dist/plugin-entry.js",
+  "main": "./dist/plugin-entry.esm.js",
   "types": "./dist/plugin-entry.d.ts",
   "exports": {
     ".": {
       "types": "./dist/plugin-entry.d.ts",
-      "import": "./dist/plugin-entry.js"
+      "import": "./dist/plugin-entry.esm.js"
     },
     "./forms-engine": {
       "types": "./dist/forms-engine.d.ts",
       "import": "./dist/forms-engine.js"
-    }
+    },
+    "./sandbox-entry": "./dist/plugin-entry.js"
   },
   "files": [
     "dist",
@@ -46,7 +47,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && esbuild src/plugin-entry.ts --bundle --format=esm --platform=neutral --outfile=dist/plugin-entry.js",
+    "build": "tsc -p tsconfig.json && esbuild src/plugin-entry.ts --bundle --format=iife --global-name=PortalessForms --platform=neutral --outfile=dist/plugin-entry.js --footer:js=\"return PortalessForms.handleFormsPlugin(payload, { capabilities });\" && esbuild src/plugin-entry.ts --bundle --format=esm --platform=neutral --outfile=dist/plugin-entry.esm.js",
     "test": "vitest run"
   },
   "dependencies": {},

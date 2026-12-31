@@ -1,20 +1,31 @@
 /**
- * Portaless Reading Badge — Reference Applin (zero network egress).
+ * Portaless Reading Badge — Reference Applin (zero network egress), v1.1.0.
+ *
+ * SANDBOX ENTRY CONTRACT: this file contains NO import and NO export
+ * statements. The Portaless sandbox (node-isolated-vm) wraps this file in
+ *   (async function(payload, console, fetchAllowed, capabilities) { ... })
+ * and calls it with the injected globals; the top-level `return` below
+ * (legal inside that wrapper) yields the action result:
+ *   { words, minutes, wordsPerMinute, badge, ui }
+ * with the badge/ui labels localized in en | es | zh | pt.
  *
  * Pure, deterministic reading-time estimator and textual badge formatter.
  * Runs inside the Portaless sandbox with only `content:read` capability.
+ *
+ * Licensed under MIT.
  */
+"use strict";
 
 const DEFAULT_WORDS_PER_MINUTE = 200;
 
-export function countWords(text) {
+function countWords(text) {
   if (typeof text !== "string") return 0;
   const trimmed = text.trim();
   if (!trimmed) return 0;
   return trimmed.split(/\s+/).filter(Boolean).length;
 }
 
-export function computeReadingBadge(input = {}) {
+function computeReadingBadge(input) {
   const text = typeof input.body === "string"
     ? input.body
     : typeof input.text === "string"
@@ -70,6 +81,8 @@ export function computeReadingBadge(input = {}) {
   };
 }
 
-export default function run(payload) {
-  return computeReadingBadge(payload && typeof payload === "object" ? payload : {});
-}
+return computeReadingBadge(
+  typeof payload !== "undefined" && payload && typeof payload === "object"
+    ? payload
+    : {}
+);
