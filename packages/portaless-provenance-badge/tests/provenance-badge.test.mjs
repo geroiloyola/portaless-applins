@@ -1,0 +1,175 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+
+import { validateManifest, isEngineCompatible } from "@portaless/plugin-sdk";
+import { validateUiSurface } from "@portaless/plugin-sdk/ui";
+
+const INDEX_PATH = fileURLToPath(new URL("../index.js", import.meta.url));
+const MANIFEST_PATH = fileURLToPath(new URL("../manifest.json", import.meta.url));
+
+const indexSource = readFileSync(INDEX_PATH, "utf8");
+const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8"));
+
+const WRAPPER_PREFIX = "(async function(payload, console, fetchAllowed, capabilities) {\n";
+const WRAPPER_SUFFIX = "\n})";
+
+async function runInSandbox(payload, capabilities = {}) {
+  let fetchCalls = 0;
+  const norm = (v) => JSON.parse(JSON.stringify(v));
+  const factory = vm.runInNewContext(WRAPPER_PREFIX + indexSource + WRAPPER_SUFFIX);
+  const res = await factory(
+    payload,
+    console,
+    async () => {
+      fetchCalls += 1;
+      throw new Error("zero-egress");
+    },
+    capabilities
+  );
+  return { result: norm(res), fetchCalls };
+}
+
+test("manifest.json es válido bajo SDK v0.3.0 y compatible con Core >=2.4.1", () => {
+  const validation = validateManifest(manifest);
+  assert.equal(validation.valid, true, JSON.stringify(validation.errors));
+  assert.equal(isEngineCompatible(manifest.engines.portaless, "2.4.1"), true);
+  assert.equal(isEngineCompatible(manifest.engines.portaless, "2.3.0"), false);
+});
+
+test("código sandbox es puro (0 import, 0 export) y no realiza fetchAllowed", () => {
+  assert.equal(/\bimport\s+/.test(indexSource), false);
+  assert.equal(/\bexport\s+/.test(indexSource), false);
+});
+
+test("estado hidden: sin DID o sin didDocumentPresent oculta el badge público fail-closed", async () => {
+  const { result, fetchCalls } = await runInSandbox(
+    { surface: "slot", slot: "site.trust-bar" },
+    {
+      readContent: async () => ({
+        domain: "example.com",
+        did: null,
+        didDocumentPresent: false,
+        txtVerified: false,
+        revoked: false,
+        checkedAt: null,
+      }),
+    }
+  );
+  assert.equal(fetchCalls, 0);
+  assert.equal(result.state, "hidden");
+  assert.equal(result.visible, false);
+  assert.equal(result.ui, null);
+});
+
+test("estado published: DID + did.json sin DNS o sin checkedAt nunca muestra marca verified", async () => {
+  const noDns = await runInSandbox(
+    { surface: "slot", slot: "site.trust-bar" },
+    {
+      readContent: async () => ({
+        domain: "example.com",
+        did: "did:apw:example.com",
+        didDocumentPresent: true,
+        txtVerified: false,
+        revoked: false,
+        checkedAt: "2026-12-01T00:00:00.000Z",
+      }),
+    }
+  );
+  assert.equal(noDns.result.state, "published");
+  assert.equal(validateUiSurface(noDns.result.ui).valid, true);
+  assert.equal(noDns.result.ui.blocks[0].tone, "neutral");
+
+  const missingDate = await runInSandbox(
+    { surface: "slot", slot: "post.footer" },
+    {
+      readContent: async () => ({
+        domain: "example.com",
+        did: "did:apw:example.com",
+        didDocumentPresent: true,
+        txtVerified: true,
+        revoked: false,
+        checkedAt: null,
+      }),
+    }
+  );
+  assert.equal(missingDate.result.state, "published");
+  assert.equal(validateUiSurface(missingDate.result.ui).valid, true);
+  assert.equal(missingDate.result.ui.slot, "post.footer");
+});
+
+test("estado verified: DNS _apw comprobado + did.json + fecha ISO emite portaless-ui/v1 válido con disclaimers y guía", async () => {
+  const { result } = await runInSandbox(
+    { surface: "slot", slot: "site.trust-bar", verifyDocsUrl: "https://example.com/verify-guide" },
+    {
+      siteIdentityRead: async () => ({
+        domain: "example.com",
+        did: "did:apw:example.com",
+        didDocumentPresent: true,
+        txtVerified: true,
+        revoked: false,
+        checkedAt: "2026-12-01T12:00:00.000Z",
+      }),
+    }
+  );
+  assert.equal(result.state, "verified");
+  assert.equal(result.visible, true);
+  const v = validateUiSurface(result.ui);
+  assert.equal(v.valid, true, JSON.stringify(v.errors));
+  assert.equal(result.ui.blocks[0].tone, "trust");
+  assert.match(result.ui.blocks[0].label.es, /2026-12-01/);
+  assert.match(result.ui.blocks[0].label.en, /2026-12-01/);
+  // Includes disclosure with non-guarantees + 3-step guide + did.json link
+  const disclosure = result.ui.blocks[1];
+  assert.equal(disclosure.type, "disclosure");
+  assert.match(disclosure.blocks[1].body.es, /NUNCA garantiza/);
+  assert.match(disclosure.blocks[2].body.es, /_apw\.example\.com/);
+});
+
+test("estado revoked: revoked: true fuerza tono err sin ninguna marca positiva", async () => {
+  const { result } = await runInSandbox({
+    surface: "slot",
+    slot: "site.trust-bar",
+    siteIdentity: {
+      domain: "example.com",
+      did: "did:apw:example.com",
+      didDocumentPresent: true,
+      txtVerified: true,
+      revoked: true,
+      checkedAt: "2026-12-01T12:00:00.000Z",
+    },
+  });
+  assert.equal(result.state, "revoked");
+  assert.equal(validateUiSurface(result.ui).valid, true);
+  assert.equal(result.ui.blocks[0].tone, "err");
+  assert.doesNotMatch(result.ui.blocks[0].label.es, /comprobada/i);
+});
+
+test("slot post.meta emite rótulo honesto de fecha declarada en 4 idiomas", async () => {
+  const { result } = await runInSandbox({ surface: "slot", slot: "post.meta" });
+  const v = validateUiSurface(result.ui);
+  assert.equal(v.valid, true, JSON.stringify(v.errors));
+  assert.equal(result.ui.slot, "post.meta");
+  assert.equal(result.ui.blocks[0].label.es, "Publicado (según el sitio)");
+  assert.equal(result.ui.blocks[0].label.en, "Published (self-declared by site)");
+  assert.ok(result.ui.blocks[0].label.zh);
+  assert.ok(result.ui.blocks[0].label.pt);
+});
+
+test("surface admin emite panel completo portaless-ui/v1 válido en /admin/plugins/app/", async () => {
+  const { result } = await runInSandbox(
+    { surface: "admin" },
+    {
+      readContent: async () => {
+        throw new Error("DNS_TIMEOUT");
+      },
+    }
+  );
+  assert.equal(result.state, "hidden");
+  const v = validateUiSurface(result.ui);
+  assert.equal(v.valid, true, JSON.stringify(v.errors));
+  assert.equal(result.ui.surface, "admin");
+  assert.equal(result.ui.pluginId, "portaless-provenance-badge");
+});

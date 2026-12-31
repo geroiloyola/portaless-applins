@@ -1,0 +1,23 @@
+{
+  "id": "portaless-provenance-badge",
+  "name": "Portaless Provenance Badge",
+  "version": "0.1.0",
+  "entry": "index.js",
+  "runtime": "javascript",
+  "description": "Insignia pública y guía humana de identidad criptográfica del sitio (did:apw + DNS _apw) renderizada vía portaless-ui/v1.",
+  "engines": {
+    "portaless": ">=2.4.1"
+  },
+  "trustTier": "official",
+  "publisher": {
+    "name": "Portaless Official",
+    "did": "did:key:z6MknibY3iSEvSVBheenayX18xrx2zvQrEM67XL5XP1TV1Ew",
+    "url": "https://github.com/geroiloyola/portaless-applins"
+  },
+  "requestedCapabilities": [
+    {
+      "id": "content:read",
+      "reason": "Consultar los metadatos públicos de identidad del sitio (did:apw, did.json y estado DNS APW) sin acceso a llaves privadas."
+    }
+  ]
+}

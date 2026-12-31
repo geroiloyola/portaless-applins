@@ -35,6 +35,9 @@ jobs:
       - name: Unit tests — packages/portaless-provenance-audit
         run: npm test --prefix packages/portaless-provenance-audit
 
+      - name: Unit tests — packages/portaless-provenance-badge
+        run: npm test --prefix packages/portaless-provenance-badge
+
       - name: Verify Applins catalog & signatures (fail-closed)
         run: npm run verify:catalog
 
@@ -58,6 +61,7 @@ jobs:
               "packages/portaless-reading-badge/LICENSE",
               "packages/portaless-plugin-forms/LICENSE",
               "packages/portaless-provenance-audit/LICENSE",
+              "packages/portaless-provenance-badge/LICENSE",
             ]) {
               if (!fs.existsSync(p)) {
                 console.error("Missing LICENSE:", p);
@@ -69,7 +73,7 @@ jobs:
                 process.exit(1);
               }
             }
-            for (const p of ["package.json", "packages/portaless-plugin-forms/package.json", "packages/portaless-provenance-audit/package.json"]) {
+            for (const p of ["package.json", "packages/portaless-plugin-forms/package.json", "packages/portaless-provenance-audit/package.json", "packages/portaless-provenance-badge/package.json"]) {
               const j = JSON.parse(fs.readFileSync(p, "utf8"));
               if (j.license !== "MIT") {
                 console.error("package.json license != MIT:", p, j.license);
