@@ -32,3 +32,16 @@ test("validateManifest del SDK v0.3.0 pasa en verde para portaless-plugin-forms"
     ["storage:read", "storage:write"]
   );
 });
+
+test("validateManifest del SDK v0.3.0 pasa en verde para portaless-provenance-audit", () => {
+  const manifest = loadManifest("../packages/portaless-provenance-audit/manifest.json");
+  const res = validateManifest(manifest);
+  assert.deepEqual(res.errors, []);
+  assert.equal(res.valid, true);
+  // capacidades declaradas: content:read + storage:read + storage:write, egress none
+  assert.deepEqual(
+    manifest.requestedCapabilities.map((c) => c.id),
+    ["content:read", "storage:read", "storage:write"]
+  );
+  assert.equal(manifest.engines.portaless, "^2.3.7");
+});

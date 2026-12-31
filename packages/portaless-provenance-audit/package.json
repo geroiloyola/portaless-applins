@@ -1,0 +1,36 @@
+{
+  "name": "portaless-provenance-audit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Official Portaless Applin: declared-provenance audit reports over PageStore metadata (portaless-provenance-audit-report/v1), zero network egress.",
+  "license": "MIT",
+  "author": "Gerardo Loyola",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/geroiloyola/portaless-applins.git",
+    "directory": "packages/portaless-provenance-audit"
+  },
+  "homepage": "https://github.com/geroiloyola/portaless-applins#readme",
+  "bugs": {
+    "url": "https://github.com/geroiloyola/portaless-applins/issues"
+  },
+  "keywords": [
+    "portaless",
+    "applin",
+    "provenance",
+    "apwc",
+    "audit"
+  ],
+  "files": [
+    "index.js",
+    "manifest.json",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

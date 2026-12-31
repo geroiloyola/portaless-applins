@@ -34,7 +34,10 @@ const ROOT = resolve(__dirname, "..");
 const MAX_INDEX_BYTES = 512 * 1024;
 const EXPECTED_REPO_ID = "portaless-applins";
 const EXPECTED_DOWNLOAD_PREFIX = "https://geroiloyola.github.io/portaless-applins/packages/";
-const CORE_TARGET_VERSION = "2.3.0";
+// Core version the catalog targets. Raised to 2.3.7 for the
+// portaless-provenance-audit Applin (engines "^2.3.7"); the existing Applins
+// (engines ">=1.3.0") remain compatible.
+const CORE_TARGET_VERSION = "2.3.7";
 
 const FORBIDDEN_SECRET_PATTERNS = [
   ["ed25519", "PrivateKey"].join(""),
