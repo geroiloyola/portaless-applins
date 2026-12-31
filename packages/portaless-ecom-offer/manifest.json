@@ -1,0 +1,27 @@
+{
+  "id": "portaless-ecom-offer",
+  "name": "portaless-ecom-offer",
+  "version": "0.1.0",
+  "entry": "index.js",
+  "runtime": "javascript",
+  "description": "Oferta de comercio neutral sobre M-20 (Core v2.4.0+): catálogo público de ofertas y handoff de checkout portaless-commerce-handoff/v1 para revisión humana, sin pasarela embebida, sin PII y con superficie declarativa portaless-ui/v1. Egress none.",
+  "engines": {
+    "portaless": ">=2.4.0"
+  },
+  "trustTier": "official",
+  "publisher": {
+    "name": "Portaless Official",
+    "did": "did:key:z6MknibY3iSEvSVBheenayX18xrx2zvQrEM67XL5XP1TV1Ew",
+    "url": "https://github.com/geroiloyola/portaless-applins"
+  },
+  "requestedCapabilities": [
+    {
+      "id": "commerce:read",
+      "reason": "Lee el catálogo público de ofertas activas y conteos agregados de derechos (sin PII)."
+    },
+    {
+      "id": "commerce:checkout",
+      "reason": "Solicita al Core un sobre de handoff seguro (portaless-commerce-handoff/v1) para revisión humana y compra o enlace afiliado externo."
+    }
+  ]
+}

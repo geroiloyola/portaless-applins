@@ -1,0 +1,37 @@
+{
+  "name": "portaless-ecom-offer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Official Portaless Applin: gateway-agnostic commerce offer catalog and handoff checkout UI (portaless-ui/v1) over Core M-20B commerce:read/commerce:checkout. Zero embedded payment processors, zero PII, egress none.",
+  "license": "MIT",
+  "author": "Gerardo Loyola",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/geroiloyola/portaless-applins.git",
+    "directory": "packages/portaless-ecom-offer"
+  },
+  "homepage": "https://github.com/geroiloyola/portaless-applins#readme",
+  "bugs": {
+    "url": "https://github.com/geroiloyola/portaless-applins/issues"
+  },
+  "keywords": [
+    "portaless",
+    "applin",
+    "commerce",
+    "m20",
+    "handoff",
+    "gateway-agnostic"
+  ],
+  "files": [
+    "index.js",
+    "manifest.json",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}
