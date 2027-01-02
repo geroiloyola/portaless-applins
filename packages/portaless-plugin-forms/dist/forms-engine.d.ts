@@ -50,7 +50,7 @@ export interface SpamEvaluationResult {
 }
 export interface FormContractOptions {
     formId: string;
-    action: string;
+    action?: string;
     submitLabel?: string;
     includeSubject?: boolean;
     honeypotField?: "_hp" | "website";
@@ -61,6 +61,11 @@ export declare const RBAC_MATRIX: Record<FormsRole, readonly FormsAction[]>;
 export declare class ForbiddenError extends Error {
     readonly statusCode = 403;
     constructor(message: string);
+}
+export declare class CapabilityDeniedError extends ForbiddenError {
+    readonly code = "CAPABILITY_DENIED";
+    readonly capability: string;
+    constructor(capability: string, message?: string);
 }
 export declare class InvalidTransitionError extends Error {
     readonly statusCode = 409;
@@ -155,6 +160,12 @@ export type FormsUiBlock = {
     }>;
     tier?: string;
 } | {
+    type: "callout";
+    tone: "neutral" | "ok" | "warn" | "err" | "trust";
+    title?: FormsUiLocalizedText;
+    body: FormsUiLocalizedText;
+    tier?: string;
+} | {
     type: "disclosure";
     summary: FormsUiLocalizedText;
     blocks: FormsUiBlock[];
@@ -176,16 +187,19 @@ export interface FormsInboxSummary {
     spam: number;
 }
 /**
- * Local pure mirror of the SDK `isSafeUiHref` rule for form `action` URLs:
- * https:// without credentials, or a single-/ relative path. No `new URL`
- * (not guaranteed inside the isolated-vm sandbox); string checks only.
+ * Local pure mirror of SDK v0.3.2 `isSafeUiFormAction` fail-closed default
+ * (F-08): this Applin declares `egress: none` (no `network:fetch`), so form
+ * actions MUST be same-origin single-`/` relative paths (e.g.
+ * `/api/forms/submit`), bounded to `UI_STRING_MAX`, with zero spaces, control
+ * characters, backslashes, or protocol-relative `//` prefixes.
  */
 export declare function isSafeFormsUiAction(value: unknown): value is string;
 /**
  * Builds the public `portaless-ui/v1` surface (slot `post.footer`) for a form,
  * mapping `FormContractOptions`. Emits a single declarative `form` block with
  * localized labels in en/es/zh/pt. Never uses `actionId` (forbidden in slot
- * surfaces); `action` must be https:// or a single-/ relative path.
+ * surfaces); `action` defaults to `/api/forms/submit` and MUST be a same-origin
+ * single-`/` relative path (F-08, `isSafeUiFormAction`).
  *
  * Honeypot note: `_hp` is not a valid portaless-ui/v1 identifier (identifiers
  * must start with [a-z0-9]), so the declarative surface uses the `website`
@@ -208,3 +222,8 @@ export declare function computeInboxSummary(submissions: readonly NormalizedSubm
 export declare function buildAdminInboxUiSurface(submissions: readonly NormalizedSubmission[], summary?: FormsInboxSummary, options?: {
     limit?: number;
 }): FormsUiSurface;
+/**
+ * Honest admin UI surface returned when a required capability (`storage:read`
+ * or `storage:write`) has not been granted in the Permissions Center (F-12).
+ */
+export declare function buildCapabilityDeniedUiSurface(capability: string): FormsUiSurface;

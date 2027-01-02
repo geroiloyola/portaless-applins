@@ -22,11 +22,13 @@ var PortalessForms = (() => {
   var plugin_entry_exports = {};
   __export(plugin_entry_exports, {
     ALLOWED_STATUS_TRANSITIONS: () => ALLOWED_STATUS_TRANSITIONS,
+    CapabilityDeniedError: () => CapabilityDeniedError,
     ForbiddenError: () => ForbiddenError,
     InvalidTransitionError: () => InvalidTransitionError,
     RBAC_MATRIX: () => RBAC_MATRIX,
     assertRolePermission: () => assertRolePermission,
     buildAdminInboxUiSurface: () => buildAdminInboxUiSurface,
+    buildCapabilityDeniedUiSurface: () => buildCapabilityDeniedUiSurface,
     buildPublicFormUiSurface: () => buildPublicFormUiSurface,
     canPerformAction: () => canPerformAction,
     canTransitionStatus: () => canTransitionStatus,
@@ -76,6 +78,15 @@ var PortalessForms = (() => {
     constructor(message) {
       super(message);
       this.name = "ForbiddenError";
+    }
+  };
+  var CapabilityDeniedError = class extends ForbiddenError {
+    code = "CAPABILITY_DENIED";
+    capability;
+    constructor(capability, message) {
+      super(message ?? `Capacidad requerida no concedida: "${capability}".`);
+      this.name = "CapabilityDeniedError";
+      this.capability = capability;
     }
   };
   var InvalidTransitionError = class extends Error {
@@ -301,10 +312,10 @@ var PortalessForms = (() => {
   }
   function renderFormContract(options) {
     const formId = stripControlChars(options.formId).trim();
-    if (!formId || !KEBAB_CASE_RE.test(formId)) {
+    if (!formId || formId.length > MAX_FORM_ID_LEN || !KEBAB_CASE_RE.test(formId)) {
       throw new Error('renderFormContract requiere un "formId" v\xE1lido en kebab-case.');
     }
-    const action = stripControlChars(options.action).trim();
+    const action = stripControlChars(options.action ?? "/api/forms/submit").trim();
     if (!action || /^\s*javascript:/i.test(action)) {
       throw new Error('renderFormContract requiere un "action" seguro.');
     }
@@ -349,21 +360,18 @@ var PortalessForms = (() => {
   var UI_SHORT_TEXT_MAX = 160;
   var UI_STRING_MAX = 1e3;
   var UI_MAX_TABLE_ROWS = 100;
-  var FORBIDDEN_UI_ACTION_SCHEMES = ["http:", "javascript:", "data:", "vbscript:", "file:", "blob:"];
+  var FORBIDDEN_UI_ACTION_SCHEMES = ["http:", "https:", "javascript:", "data:", "vbscript:", "file:", "blob:"];
   function isSafeFormsUiAction(value) {
-    if (typeof value !== "string" || value.length === 0) return false;
+    if (typeof value !== "string" || value.length === 0 || value.length > UI_STRING_MAX) return false;
     if (/[\u0000-\u0020\u007f-\u009f\\]/.test(value)) return false;
     const lower = value.toLowerCase();
     for (const scheme of FORBIDDEN_UI_ACTION_SCHEMES) {
       if (lower.startsWith(scheme)) return false;
     }
-    if (value.startsWith("/")) {
-      return !value.startsWith("//");
+    if (!value.startsWith("/") || value.startsWith("//")) {
+      return false;
     }
-    if (!lower.startsWith("https://")) return false;
-    const authority = value.slice("https://".length).split(/[/?#]/)[0];
-    if (!authority || authority.includes("@")) return false;
-    return /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(authority);
+    return true;
   }
   function uiCell(value) {
     const text = stripControlChars(typeof value === "string" ? value : String(value ?? ""));
@@ -371,12 +379,12 @@ var PortalessForms = (() => {
   }
   function buildPublicFormUiSurface(options) {
     const formId = stripControlChars(options.formId).trim();
-    if (!formId || !KEBAB_CASE_RE.test(formId)) {
-      throw new Error('buildPublicFormUiSurface requiere un "formId" v\xE1lido en kebab-case.');
+    if (!formId || formId.length > MAX_FORM_ID_LEN || !KEBAB_CASE_RE.test(formId)) {
+      throw new Error('buildPublicFormUiSurface requiere un "formId" v\xE1lido en kebab-case (1..64 caracteres).');
     }
-    const action = stripControlChars(options.action).trim();
+    const action = stripControlChars(options.action ?? "/api/forms/submit").trim() || "/api/forms/submit";
     if (!isSafeFormsUiAction(action)) {
-      throw new Error('buildPublicFormUiSurface requiere un "action" https:// o ruta relativa segura.');
+      throw new Error('buildPublicFormUiSurface requiere un "action" same-origin relativo seguro (ej. /api/forms/submit).');
     }
     const includeSubject = options.includeSubject ?? true;
     const rawSubmitLabel = options.submitLabel?.trim() || "";
@@ -562,6 +570,33 @@ var PortalessForms = (() => {
       blocks
     };
   }
+  function buildCapabilityDeniedUiSurface(capability) {
+    const safeCap = stripControlChars(capability).slice(0, 64) || "storage:read";
+    return {
+      schema: "portaless-ui/v1",
+      surface: "admin",
+      pluginId: "portaless-plugin-forms",
+      title: L("Forms inbox", "Bandeja de formularios", "\u8868\u5355\u6536\u4EF6\u7BB1", "Caixa de formul\xE1rios"),
+      blocks: [
+        {
+          type: "heading",
+          level: 2,
+          text: L("Forms inbox", "Bandeja de formularios", "\u8868\u5355\u6536\u4EF6\u7BB1", "Caixa de formul\xE1rios")
+        },
+        {
+          type: "callout",
+          tone: "warn",
+          title: L("Permission required", "Permiso requerido", "\u9700\u8981\u6743\u9650", "Permiss\xE3o necess\xE1ria"),
+          body: L(
+            `Grant "${safeCap}" in Permissions Center to use the Forms inbox.`,
+            `Concede "${safeCap}" en el Centro de Permisos para usar la bandeja de formularios.`,
+            `\u8BF7\u5728\u6743\u9650\u4E2D\u5FC3\u6388\u4E88 "${safeCap}" \u4EE5\u4F7F\u7528\u8868\u5355\u6536\u4EF6\u7BB1\u3002`,
+            `Conceda "${safeCap}" na Central de Permiss\xF5es para usar a caixa de formul\xE1rios.`
+          )
+        }
+      ]
+    };
+  }
 
   // src/plugin-entry.ts
   var SANDBOX_CAPABILITY_METHODS = [
@@ -577,13 +612,13 @@ var PortalessForms = (() => {
   }
   function requireStorageRead(ctx) {
     if (!hasCapability(ctx, "storage:read") || !ctx.storage) {
-      throw new ForbiddenError('Capacidad requerida no concedida: "storage:read".');
+      throw new CapabilityDeniedError("storage:read");
     }
     return ctx.storage;
   }
   function requireStorageWrite(ctx) {
     if (!hasCapability(ctx, "storage:write") || !ctx.storage) {
-      throw new ForbiddenError('Capacidad requerida no concedida: "storage:write".');
+      throw new CapabilityDeniedError("storage:write");
     }
     return ctx.storage;
   }
@@ -759,29 +794,79 @@ var PortalessForms = (() => {
     }
     return { ...params, action };
   }
+  function resolveExplicitGrantedCapabilities(capabilities) {
+    if (Array.isArray(capabilities.granted)) {
+      return capabilities.granted.filter((c) => typeof c === "string");
+    }
+    if (Array.isArray(capabilities.grantedCapabilities)) {
+      return capabilities.grantedCapabilities.filter((c) => typeof c === "string");
+    }
+    return null;
+  }
+  function isHostCapabilityDeniedError(err) {
+    if (err && typeof err === "object") {
+      const code = err.code;
+      if (code === "CAPABILITY_DENIED" || code === "capability_denied") return true;
+    }
+    const msg = err instanceof Error ? err.message : String(err ?? "");
+    return /CAPABILITY_DENIED|capability[ _-]?denied|no concedida|not[ _-]?granted/i.test(msg);
+  }
   async function handleFormsPlugin(payload, deps) {
     const capabilities = deps?.capabilities ?? {};
-    const grantedCapabilities = SANDBOX_CAPABILITY_METHODS.filter(
-      ([method]) => typeof capabilities[method] === "function"
+    const capsRecord = capabilities;
+    const explicitGranted = resolveExplicitGrantedCapabilities(capsRecord);
+    const grantedCapabilities = explicitGranted !== null ? explicitGranted : SANDBOX_CAPABILITY_METHODS.filter(
+      ([method]) => typeof capsRecord[method] === "function"
     ).map(([, capability]) => capability);
+    const hasExplicitGrant = (cap) => explicitGranted === null || explicitGranted.includes(cap);
     const ctx = {
       grantedCapabilities,
       storage: {
         read: (key) => {
-          if (typeof capabilities.storageRead !== "function") {
-            throw new ForbiddenError('Capacidad requerida no concedida: "storage:read".');
+          if (!hasExplicitGrant("storage:read") || typeof capabilities.storageRead !== "function") {
+            throw new CapabilityDeniedError("storage:read");
           }
           return capabilities.storageRead({ key });
         },
         write: (key, value) => {
-          if (typeof capabilities.storageWrite !== "function") {
-            throw new ForbiddenError('Capacidad requerida no concedida: "storage:write".');
+          if (!hasExplicitGrant("storage:write") || typeof capabilities.storageWrite !== "function") {
+            throw new CapabilityDeniedError("storage:write");
           }
           return capabilities.storageWrite({ key, value });
         }
       }
     };
-    return handlePluginAction(normalizeConsolePayload(payload), ctx);
+    try {
+      return await handlePluginAction(normalizeConsolePayload(payload), ctx);
+    } catch (err) {
+      if (err instanceof CapabilityDeniedError) {
+        return {
+          ok: false,
+          statusCode: 403,
+          error: {
+            code: "CAPABILITY_DENIED",
+            capability: err.capability,
+            message: err.message
+          },
+          ui: buildCapabilityDeniedUiSurface(err.capability)
+        };
+      }
+      if (isHostCapabilityDeniedError(err)) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const capability = msg.includes("storage:write") ? "storage:write" : "storage:read";
+        return {
+          ok: false,
+          statusCode: 403,
+          error: {
+            code: "CAPABILITY_DENIED",
+            capability,
+            message: msg
+          },
+          ui: buildCapabilityDeniedUiSurface(capability)
+        };
+      }
+      throw err;
+    }
   }
   return __toCommonJS(plugin_entry_exports);
 })();

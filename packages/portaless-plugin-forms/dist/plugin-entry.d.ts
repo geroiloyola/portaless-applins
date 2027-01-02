@@ -1,5 +1,5 @@
-import { ALLOWED_STATUS_TRANSITIONS, ForbiddenError, InvalidTransitionError, RBAC_MATRIX, assertRolePermission, buildAdminInboxUiSurface, buildPublicFormUiSurface, canPerformAction, canTransitionStatus, computeInboxSummary, escapeHtml, evaluateSpamSignals, exportSubmissionsToCsv, isSafeFormsUiAction, neutralizeCsvCell, renderFormContract, renderSubmissionPreviewHtml, stripControlChars, transitionSubmissionStatus, validateSubmission, type ExtraFieldValue, type FormContractOptions, type FormsAction, type FormsInboxSummary, type FormsRole, type FormsUiSurface, type NormalizedSubmission, type RawSubmissionInput, type SpamEvaluationResult, type SpamSignal, type SubmissionStatus, type SubmissionValidationResult } from "./forms-engine.js";
-export { ALLOWED_STATUS_TRANSITIONS, ForbiddenError, InvalidTransitionError, RBAC_MATRIX, assertRolePermission, buildAdminInboxUiSurface, buildPublicFormUiSurface, canPerformAction, canTransitionStatus, computeInboxSummary, escapeHtml, evaluateSpamSignals, exportSubmissionsToCsv, isSafeFormsUiAction, neutralizeCsvCell, renderFormContract, renderSubmissionPreviewHtml, stripControlChars, transitionSubmissionStatus, validateSubmission, };
+import { ALLOWED_STATUS_TRANSITIONS, CapabilityDeniedError, ForbiddenError, InvalidTransitionError, RBAC_MATRIX, assertRolePermission, buildAdminInboxUiSurface, buildCapabilityDeniedUiSurface, buildPublicFormUiSurface, canPerformAction, canTransitionStatus, computeInboxSummary, escapeHtml, evaluateSpamSignals, exportSubmissionsToCsv, isSafeFormsUiAction, neutralizeCsvCell, renderFormContract, renderSubmissionPreviewHtml, stripControlChars, transitionSubmissionStatus, validateSubmission, type ExtraFieldValue, type FormContractOptions, type FormsAction, type FormsInboxSummary, type FormsRole, type FormsUiSurface, type NormalizedSubmission, type RawSubmissionInput, type SpamEvaluationResult, type SpamSignal, type SubmissionStatus, type SubmissionValidationResult } from "./forms-engine.js";
+export { ALLOWED_STATUS_TRANSITIONS, CapabilityDeniedError, ForbiddenError, InvalidTransitionError, RBAC_MATRIX, assertRolePermission, buildAdminInboxUiSurface, buildCapabilityDeniedUiSurface, buildPublicFormUiSurface, canPerformAction, canTransitionStatus, computeInboxSummary, escapeHtml, evaluateSpamSignals, exportSubmissionsToCsv, isSafeFormsUiAction, neutralizeCsvCell, renderFormContract, renderSubmissionPreviewHtml, stripControlChars, transitionSubmissionStatus, validateSubmission, };
 export type { ExtraFieldValue, FormContractOptions, FormsAction, FormsInboxSummary, FormsRole, FormsUiSurface, NormalizedSubmission, RawSubmissionInput, SpamEvaluationResult, SpamSignal, SubmissionStatus, SubmissionValidationResult, };
 export type PluginCapability = "storage:read" | "storage:write";
 export interface PluginStorageAdapter {
@@ -8,10 +8,13 @@ export interface PluginStorageAdapter {
 }
 /**
  * Capabilities object as injected by the Portaless sandbox
- * (node-isolated-vm wrapper). A capability is considered granted iff the
- * host injected its handler method.
+ * (node-isolated-vm wrapper). When `granted` or `grantedCapabilities` is
+ * present, it is the authoritative source of granted capabilities (F-12);
+ * method presence is never treated as proof of a grant.
  */
 export interface SandboxCapabilities {
+    readonly granted?: readonly string[];
+    readonly grantedCapabilities?: readonly string[];
     storageRead?(args: {
         key: string;
     }): Promise<unknown>;
@@ -76,15 +79,15 @@ export interface FormsConsoleEnvelope {
     params?: Record<string, unknown>;
 }
 /**
- * Sandbox entry point (v0.2.1): the built `dist/plugin-entry.js` is a classic
+ * Sandbox entry point (v0.2.2): the built `dist/plugin-entry.js` is a classic
  * script (0 import / 0 export statements) whose last line is
  *   return PortalessForms.handleFormsPlugin(payload, { capabilities });
  * inside the node-isolated-vm wrapper
  *   (async function(payload, console, fetchAllowed, capabilities) { ... }).
- * It adapts the injected `capabilities` object to the PluginExecutionContext,
- * normalizes admin-console envelopes { action, params } (F-12) and returns
- * the resulting promise — all previous actions plus `renderUiSurface`
- * (portaless-ui/v1) included.
+ * It reads explicit granted capability lists (`capabilities.granted` /
+ * `capabilities.grantedCapabilities`) first so missing grants result in 0 host
+ * bridge calls and a clean `CAPABILITY_DENIED` result with an honest UI
+ * surface (F-12).
  */
 export declare function handleFormsPlugin(payload: PluginActionPayload | FormsConsoleEnvelope, deps: {
     capabilities: SandboxCapabilities;

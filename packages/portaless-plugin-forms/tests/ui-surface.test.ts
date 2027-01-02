@@ -73,7 +73,7 @@ describe("buildPublicFormUiSurface (portaless-ui/v1, slot post.footer)", () => {
   it("mapea los campos tipados con etiquetas en los 4 idiomas y sin actionId", () => {
     const ui = buildPublicFormUiSurface({
       formId: "contact-us",
-      action: "https://example.com/forms/submit",
+      action: "/api/forms/submit",
       submitLabel: "Send us a note",
       includeSubject: true,
     });
@@ -81,7 +81,8 @@ describe("buildPublicFormUiSurface (portaless-ui/v1, slot post.footer)", () => {
     expect(form.type).toBe("form");
     if (form.type !== "form") throw new Error("expected form block");
     expect(form.actionId).toBeUndefined();
-    expect(form.action).toBe("https://example.com/forms/submit");
+    expect(form.action).toBe("/api/forms/submit");
+    expect(form.formId).toBe("contact-us");
     expect(form.honeypotField).toBe("website");
 
     const names = form.fields.map((f) => f.name);
@@ -100,14 +101,14 @@ describe("buildPublicFormUiSurface (portaless-ui/v1, slot post.footer)", () => {
     const honeypot = form.fields.find((f) => f.name === "website");
     expect(honeypot?.honeypot).toBe(true);
 
-    // sin subject cuando includeSubject: false
+    // sin subject cuando includeSubject: false y action por defecto /api/forms/submit
     const noSubject = buildPublicFormUiSurface({
       formId: "contact-us",
-      action: "/api/forms/submit",
       includeSubject: false,
     });
     const noSubjectForm = noSubject.blocks[0];
     if (noSubjectForm.type !== "form") throw new Error("expected form block");
+    expect(noSubjectForm.action).toBe("/api/forms/submit");
     expect(noSubjectForm.fields.map((f) => f.name)).not.toContain("subject");
     expect(validateUiSurface(noSubject).valid).toBe(true);
   });
@@ -130,11 +131,14 @@ describe("buildPublicFormUiSurface (portaless-ui/v1, slot post.footer)", () => {
     expect(spam.statusCode).toBe(202);
   });
 
-  it("rechaza actions inseguras y formId inválidos (fail-closed)", () => {
+  it("F-08: rechaza actions externas https://, esquemas inseguros y formId inválidos (fail-closed)", () => {
     for (const badAction of [
+      "https://example.invalid/collect",
+      "https://example.com/forms/submit",
       "javascript:alert(1)",
       "http://example.com/submit",
       "//evil.com/submit",
+      "/\\evil.com/submit",
       "https://user:pass@example.com/submit",
       "data:text/html,abc",
     ]) {
@@ -144,6 +148,9 @@ describe("buildPublicFormUiSurface (portaless-ui/v1, slot post.footer)", () => {
     }
     expect(() =>
       buildPublicFormUiSurface({ formId: "Not_Kebab", action: "/ok" })
+    ).toThrow();
+    expect(() =>
+      buildPublicFormUiSurface({ formId: "a".repeat(65), action: "/api/forms/submit" })
     ).toThrow();
   });
 
