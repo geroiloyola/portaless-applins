@@ -422,11 +422,16 @@ export async function handleFormsPlugin(
   const ctx: PluginExecutionContext = {
     grantedCapabilities,
     storage: {
-      read: (key: string) => {
+      read: async (key: string) => {
         if (!hasExplicitGrant("storage:read") || typeof capabilities.storageRead !== "function") {
           throw new CapabilityDeniedError("storage:read");
         }
-        return capabilities.storageRead({ key });
+        const res = await capabilities.storageRead({ key });
+        if (res && typeof res === "object" && !Array.isArray(res) && "found" in res && "value" in res) {
+          const env = res as { found: boolean; value: unknown };
+          return env.found ? env.value : null;
+        }
+        return res;
       },
       write: (key: string, value: unknown) => {
         if (!hasExplicitGrant("storage:write") || typeof capabilities.storageWrite !== "function") {

@@ -822,11 +822,16 @@ var PortalessForms = (() => {
     const ctx = {
       grantedCapabilities,
       storage: {
-        read: (key) => {
+        read: async (key) => {
           if (!hasExplicitGrant("storage:read") || typeof capabilities.storageRead !== "function") {
             throw new CapabilityDeniedError("storage:read");
           }
-          return capabilities.storageRead({ key });
+          const res = await capabilities.storageRead({ key });
+          if (res && typeof res === "object" && !Array.isArray(res) && "found" in res && "value" in res) {
+            const env = res;
+            return env.found ? env.value : null;
+          }
+          return res;
         },
         write: (key, value) => {
           if (!hasExplicitGrant("storage:write") || typeof capabilities.storageWrite !== "function") {
