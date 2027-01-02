@@ -9,7 +9,7 @@ Official hybrid-signed (`Ed25519 + ML-DSA-65`) Applins catalog (`portaless-appli
 | Applin | Version | Capabilities | Egress | License | Signature |
 |---|---|---|---|---|---|
 | `portaless-reading-badge` | `1.1.0` | `content:read` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
-| `portaless-plugin-forms` | `0.2.2` | `storage:read`, `storage:write` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
+| `portaless-plugin-forms` | `0.2.3` | `storage:read`, `storage:write` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
 | `portaless-provenance-audit` | `0.2.1` | `content:read`, `storage:read`, `storage:write` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
 | `portaless-ecom-offer` | `0.1.1` | `commerce:read`, `commerce:checkout` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |
 | `portaless-provenance-badge` | `0.1.1` | `site:identity:read` | `none` | MIT | `portaless-plugin-signature/v2` (Ed25519 + ML-DSA-65) |

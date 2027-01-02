@@ -1,7 +1,7 @@
 {
   "id": "portaless-plugin-forms",
   "name": "@portaless/plugin-forms",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "entry": "dist/plugin-entry.js",
   "runtime": "javascript",
   "description": "Bandeja de Formularios oficial para Portaless: validación estricta, anti-spam sin CAPTCHA, exportación CSV segura y contrato HTML compatible con CSP A-07.",

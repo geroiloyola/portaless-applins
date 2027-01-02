@@ -29,8 +29,15 @@
       "id": "portaless-plugin-forms",
       "version": "0.2.1",
       "revokedAt": "2027-01-01T23:55:00.000Z",
-      "reason": "Superseded by 0.2.2: F-08 same-origin form action enforcement and F-12 explicit capabilities.granted check (0 host calls when denied).",
-      "supersededBy": "0.2.2"
+      "reason": "Superseded by 0.2.2/0.2.3: F-08 same-origin form action enforcement and F-12 explicit capabilities.granted check (0 host calls when denied).",
+      "supersededBy": "0.2.3"
+    },
+    {
+      "id": "portaless-plugin-forms",
+      "version": "0.2.2",
+      "revokedAt": "2027-01-02T14:05:00.000Z",
+      "reason": "Superseded by 0.2.3: dynamic manifest.version resolution in tests/forms-plugin.test.ts so CI file-binding stays green across version bumps.",
+      "supersededBy": "0.2.3"
     },
     {
       "id": "portaless-provenance-audit",

@@ -39,7 +39,7 @@ La firma `portaless-plugin-signature/v2` (híbrida `Ed25519 + ML-DSA-65`) de est
 ```bash
 # Desde la raíz de portaless-applins
 npx portaless-applins verify \
-  --file public/packages/portaless-plugin-forms/0.2.2/plugin-signature.json \
+  --file public/packages/portaless-plugin-forms/0.2.3/plugin-signature.json \
   --fingerprint sha256:ff3246f5c915f6f15440f113456025df38057b9ee3f3b22b4074e424dc452e1f
 ```
 

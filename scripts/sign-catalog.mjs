@@ -41,23 +41,26 @@ if (!existsSync(cliBin)) {
   process.exit(1);
 }
 
-const PACKAGES_TO_RESIGN = ["portaless-plugin-forms", "portaless-provenance-badge"];
+// Sign any catalog package whose current manifest.version does not yet have a
+// DID-C signature at public/packages/<id>/<version>/plugin-signature.json.
+const draftPath = join(ROOT, "catalog", "catalog-draft.json");
+const draft = JSON.parse(readFileSync(draftPath, "utf8"));
 
-for (const pkgId of PACKAGES_TO_RESIGN) {
-  const pkgDir = join(ROOT, "packages", pkgId);
+for (const entry of draft.applins) {
+  const pkgDir = join(ROOT, "packages", entry.id);
   const manifest = JSON.parse(readFileSync(join(pkgDir, "manifest.json"), "utf8"));
-  const outSig = join(ROOT, "public", "packages", pkgId, manifest.version, "plugin-signature.json");
-  process.stdout.write(`[sign-catalog] Signing ${pkgId}@${manifest.version}...\n`);
-  execFileSync(
-    cliBin,
-    ["sign-plugin", "--dir", pkgDir, "--key", keyPath, "--out", outSig],
-    { cwd: ROOT, stdio: "inherit" }
-  );
+  const outSig = join(ROOT, "public", "packages", entry.id, manifest.version, "plugin-signature.json");
+  if (!existsSync(outSig)) {
+    process.stdout.write(`[sign-catalog] Signing ${entry.id}@${manifest.version}...\n`);
+    execFileSync(
+      cliBin,
+      ["sign-plugin", "--dir", pkgDir, "--key", keyPath, "--out", outSig],
+      { cwd: ROOT, stdio: "inherit" }
+    );
+  }
 }
 
 // Sync catalog/catalog-draft.json with exact versions, downloadUrls, manifestJson, and signed envelopes.
-const draftPath = join(ROOT, "catalog", "catalog-draft.json");
-const draft = JSON.parse(readFileSync(draftPath, "utf8"));
 
 for (const entry of draft.applins) {
   const pkgDir = join(ROOT, "packages", entry.id);
