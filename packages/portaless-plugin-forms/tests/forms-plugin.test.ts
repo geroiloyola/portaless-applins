@@ -329,12 +329,15 @@ describe("handlePluginAction", () => {
 
 describe("Firma portaless-plugin-signature/v2 (binding de archivos) e higiene del repositorio", () => {
   const REPO_ROOT = path.resolve(ROOT_DIR, "..", "..");
+  const MANIFEST_VERSION: string = JSON.parse(
+    fs.readFileSync(path.join(ROOT_DIR, "manifest.json"), "utf8")
+  ).version;
   const SIG_PATH = path.join(
     REPO_ROOT,
     "public",
     "packages",
     "portaless-plugin-forms",
-    "0.2.1",
+    MANIFEST_VERSION,
     "plugin-signature.json"
   );
   const TARBALL_PATH = path.join(
@@ -342,8 +345,8 @@ describe("Firma portaless-plugin-signature/v2 (binding de archivos) e higiene de
     "public",
     "packages",
     "portaless-plugin-forms",
-    "0.2.1",
-    "portaless-plugin-forms-0.2.1.tar.gz"
+    MANIFEST_VERSION,
+    `portaless-plugin-forms-${MANIFEST_VERSION}.tar.gz`
   );
   const PUBLISHER_PATH = path.join(REPO_ROOT, "public", "publisher.json");
   const RESIGN_PENDING_PATH = path.join(REPO_ROOT, "packages", "resign-pending.json");
@@ -399,7 +402,7 @@ describe("Firma portaless-plugin-signature/v2 (binding de archivos) e higiene de
     expect(sig.publisherDid).toBe(publisher.did);
     expect(sig.kid).toBe(publisher.kid);
     expect(sig.plugin.id).toBe("portaless-plugin-forms");
-    expect(sig.plugin.version).toBe("0.2.1");
+    expect(sig.plugin.version).toBe(MANIFEST_VERSION);
     expect(sig.plugin.capabilities).toEqual(["storage:read", "storage:write"]);
 
     if (resignPending().includes("portaless-plugin-forms")) {
