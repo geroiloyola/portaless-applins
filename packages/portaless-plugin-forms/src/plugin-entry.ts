@@ -1,10 +1,12 @@
 import {
   ALLOWED_STATUS_TRANSITIONS,
+  CapabilityDeniedError,
   ForbiddenError,
   InvalidTransitionError,
   RBAC_MATRIX,
   assertRolePermission,
   buildAdminInboxUiSurface,
+  buildCapabilityDeniedUiSurface,
   buildPublicFormUiSurface,
   canPerformAction,
   canTransitionStatus,
@@ -35,11 +37,13 @@ import {
 
 export {
   ALLOWED_STATUS_TRANSITIONS,
+  CapabilityDeniedError,
   ForbiddenError,
   InvalidTransitionError,
   RBAC_MATRIX,
   assertRolePermission,
   buildAdminInboxUiSurface,
+  buildCapabilityDeniedUiSurface,
   buildPublicFormUiSurface,
   canPerformAction,
   canTransitionStatus,
@@ -80,10 +84,13 @@ export interface PluginStorageAdapter {
 
 /**
  * Capabilities object as injected by the Portaless sandbox
- * (node-isolated-vm wrapper). A capability is considered granted iff the
- * host injected its handler method.
+ * (node-isolated-vm wrapper). When `granted` or `grantedCapabilities` is
+ * present, it is the authoritative source of granted capabilities (F-12);
+ * method presence is never treated as proof of a grant.
  */
 export interface SandboxCapabilities {
+  readonly granted?: readonly string[];
+  readonly grantedCapabilities?: readonly string[];
   storageRead?(args: { key: string }): Promise<unknown>;
   storageWrite?(args: { key: string; value: unknown }): Promise<void>;
 }
@@ -121,14 +128,14 @@ function hasCapability(ctx: PluginExecutionContext, cap: PluginCapability): bool
 
 function requireStorageRead(ctx: PluginExecutionContext): PluginStorageAdapter {
   if (!hasCapability(ctx, "storage:read") || !ctx.storage) {
-    throw new ForbiddenError('Capacidad requerida no concedida: "storage:read".');
+    throw new CapabilityDeniedError("storage:read");
   }
   return ctx.storage;
 }
 
 function requireStorageWrite(ctx: PluginExecutionContext): PluginStorageAdapter {
   if (!hasCapability(ctx, "storage:write") || !ctx.storage) {
-    throw new ForbiddenError('Capacidad requerida no concedida: "storage:write".');
+    throw new CapabilityDeniedError("storage:write");
   }
   return ctx.storage;
 }
@@ -363,42 +370,107 @@ function normalizeConsolePayload(payload: unknown): PluginActionPayload {
   return { ...params, action } as unknown as PluginActionPayload;
 }
 
+function resolveExplicitGrantedCapabilities(
+  capabilities: Record<string, unknown>
+): readonly string[] | null {
+  if (Array.isArray(capabilities.granted)) {
+    return capabilities.granted.filter((c): c is string => typeof c === "string");
+  }
+  if (Array.isArray(capabilities.grantedCapabilities)) {
+    return capabilities.grantedCapabilities.filter((c): c is string => typeof c === "string");
+  }
+  return null;
+}
+
+function isHostCapabilityDeniedError(err: unknown): boolean {
+  if (err && typeof err === "object") {
+    const code = (err as Record<string, unknown>).code;
+    if (code === "CAPABILITY_DENIED" || code === "capability_denied") return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /CAPABILITY_DENIED|capability[ _-]?denied|no concedida|not[ _-]?granted/i.test(msg);
+}
+
 /**
- * Sandbox entry point (v0.2.1): the built `dist/plugin-entry.js` is a classic
+ * Sandbox entry point (v0.2.2): the built `dist/plugin-entry.js` is a classic
  * script (0 import / 0 export statements) whose last line is
  *   return PortalessForms.handleFormsPlugin(payload, { capabilities });
  * inside the node-isolated-vm wrapper
  *   (async function(payload, console, fetchAllowed, capabilities) { ... }).
- * It adapts the injected `capabilities` object to the PluginExecutionContext,
- * normalizes admin-console envelopes { action, params } (F-12) and returns
- * the resulting promise — all previous actions plus `renderUiSurface`
- * (portaless-ui/v1) included.
+ * It reads explicit granted capability lists (`capabilities.granted` /
+ * `capabilities.grantedCapabilities`) first so missing grants result in 0 host
+ * bridge calls and a clean `CAPABILITY_DENIED` result with an honest UI
+ * surface (F-12).
  */
 export async function handleFormsPlugin(
   payload: PluginActionPayload | FormsConsoleEnvelope,
   deps: { capabilities: SandboxCapabilities }
 ): Promise<unknown> {
   const capabilities = deps?.capabilities ?? {};
-  const grantedCapabilities = SANDBOX_CAPABILITY_METHODS.filter(
-    ([method]) => typeof (capabilities as Record<string, unknown>)[method] === "function"
-  ).map(([, capability]) => capability);
+  const capsRecord = capabilities as Record<string, unknown>;
+  const explicitGranted = resolveExplicitGrantedCapabilities(capsRecord);
+  const grantedCapabilities =
+    explicitGranted !== null
+      ? explicitGranted
+      : SANDBOX_CAPABILITY_METHODS.filter(
+          ([method]) => typeof capsRecord[method] === "function"
+        ).map(([, capability]) => capability);
+
+  const hasExplicitGrant = (cap: PluginCapability): boolean =>
+    explicitGranted === null || explicitGranted.includes(cap);
 
   const ctx: PluginExecutionContext = {
     grantedCapabilities,
     storage: {
-      read: (key: string) => {
-        if (typeof capabilities.storageRead !== "function") {
-          throw new ForbiddenError('Capacidad requerida no concedida: "storage:read".');
+      read: async (key: string) => {
+        if (!hasExplicitGrant("storage:read") || typeof capabilities.storageRead !== "function") {
+          throw new CapabilityDeniedError("storage:read");
         }
-        return capabilities.storageRead({ key });
+        const res = await capabilities.storageRead({ key });
+        if (res && typeof res === "object" && !Array.isArray(res) && "found" in res && "value" in res) {
+          const env = res as { found: boolean; value: unknown };
+          return env.found ? env.value : null;
+        }
+        return res;
       },
       write: (key: string, value: unknown) => {
-        if (typeof capabilities.storageWrite !== "function") {
-          throw new ForbiddenError('Capacidad requerida no concedida: "storage:write".');
+        if (!hasExplicitGrant("storage:write") || typeof capabilities.storageWrite !== "function") {
+          throw new CapabilityDeniedError("storage:write");
         }
         return capabilities.storageWrite({ key, value });
       },
     },
   };
-  return handlePluginAction(normalizeConsolePayload(payload), ctx);
+
+  try {
+    return await handlePluginAction(normalizeConsolePayload(payload), ctx);
+  } catch (err) {
+    if (err instanceof CapabilityDeniedError) {
+      return {
+        ok: false,
+        statusCode: 403,
+        error: {
+          code: "CAPABILITY_DENIED",
+          capability: err.capability,
+          message: err.message,
+        },
+        ui: buildCapabilityDeniedUiSurface(err.capability),
+      };
+    }
+    if (isHostCapabilityDeniedError(err)) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const capability = msg.includes("storage:write") ? "storage:write" : "storage:read";
+      return {
+        ok: false,
+        statusCode: 403,
+        error: {
+          code: "CAPABILITY_DENIED",
+          capability,
+          message: msg,
+        },
+        ui: buildCapabilityDeniedUiSurface(capability),
+      };
+    }
+    throw err;
+  }
 }

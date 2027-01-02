@@ -71,3 +71,29 @@ test("validateManifest del SDK v0.3.1 pasa en verde para portaless-ecom-offer", 
   );
   assert.equal(manifest.engines.portaless, ">=2.4.0");
 });
+
+test("F-22: historical published artifacts remain on disk and are documented in public/revocations.json", () => {
+  const revocations = loadManifest("../public/revocations.json");
+  assert.equal(revocations.schema, "portaless-applins-revocations/v1");
+  assert.ok(Array.isArray(revocations.revocations) && revocations.revocations.length >= 8);
+
+  const requiredHistorical = [
+    ["portaless-ecom-offer", "0.1.0"],
+    ["portaless-plugin-forms", "0.1.0"],
+    ["portaless-plugin-forms", "0.2.0"],
+    ["portaless-plugin-forms", "0.2.1"],
+    ["portaless-provenance-audit", "0.1.0"],
+    ["portaless-provenance-audit", "0.2.0"],
+    ["portaless-provenance-badge", "0.1.0"],
+    ["portaless-reading-badge", "1.0.0"],
+  ];
+  for (const [id, version] of requiredHistorical) {
+    const rev = revocations.revocations.find((r) => r.id === id && r.version === version);
+    assert.ok(rev, `missing revocation entry for ${id}@${version}`);
+    assert.ok(typeof rev.supersededBy === "string" && rev.supersededBy !== version);
+    // Artifact must exist on disk (no silent 404s)
+    const sig = loadManifest(`../public/packages/${id}/${version}/plugin-signature.json`);
+    assert.equal(sig.plugin.id, id);
+    assert.equal(sig.plugin.version, version);
+  }
+});

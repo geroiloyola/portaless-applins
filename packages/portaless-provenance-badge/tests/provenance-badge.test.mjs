@@ -54,7 +54,8 @@ test("estado hidden: sin DID o sin didDocumentPresent oculta el badge público f
   const { result, fetchCalls } = await runInSandbox(
     { surface: "slot", slot: "site.trust-bar" },
     {
-      readContent: async () => ({
+      granted: ["site:identity:read"],
+      siteIdentityRead: async () => ({
         domain: "example.com",
         did: null,
         didDocumentPresent: false,
@@ -74,7 +75,8 @@ test("estado published: DID + did.json sin DNS o sin checkedAt nunca muestra mar
   const noDns = await runInSandbox(
     { surface: "slot", slot: "site.trust-bar" },
     {
-      readContent: async () => ({
+      granted: ["site:identity:read"],
+      siteIdentityRead: async () => ({
         domain: "example.com",
         did: "did:apw:example.com",
         didDocumentPresent: true,
@@ -91,7 +93,8 @@ test("estado published: DID + did.json sin DNS o sin checkedAt nunca muestra mar
   const missingDate = await runInSandbox(
     { surface: "slot", slot: "post.footer" },
     {
-      readContent: async () => ({
+      granted: ["site:identity:read"],
+      siteIdentityRead: async () => ({
         domain: "example.com",
         did: "did:apw:example.com",
         didDocumentPresent: true,
@@ -110,6 +113,7 @@ test("estado verified: DNS _apw comprobado + did.json + fecha ISO emite portales
   const { result } = await runInSandbox(
     { surface: "slot", slot: "site.trust-bar", verifyDocsUrl: "https://example.com/verify-guide" },
     {
+      granted: ["site:identity:read"],
       siteIdentityRead: async () => ({
         domain: "example.com",
         did: "did:apw:example.com",
@@ -135,18 +139,20 @@ test("estado verified: DNS _apw comprobado + did.json + fecha ISO emite portales
 });
 
 test("estado revoked: revoked: true fuerza tono err sin ninguna marca positiva", async () => {
-  const { result } = await runInSandbox({
-    surface: "slot",
-    slot: "site.trust-bar",
-    siteIdentity: {
-      domain: "example.com",
-      did: "did:apw:example.com",
-      didDocumentPresent: true,
-      txtVerified: true,
-      revoked: true,
-      checkedAt: "2026-12-01T12:00:00.000Z",
-    },
-  });
+  const { result } = await runInSandbox(
+    { surface: "slot", slot: "site.trust-bar" },
+    {
+      granted: ["site:identity:read"],
+      siteIdentityRead: async () => ({
+        domain: "example.com",
+        did: "did:apw:example.com",
+        didDocumentPresent: true,
+        txtVerified: true,
+        revoked: true,
+        checkedAt: "2026-12-01T12:00:00.000Z",
+      }),
+    }
+  );
   assert.equal(result.state, "revoked");
   assert.equal(validateUiSurface(result.ui).valid, true);
   assert.equal(result.ui.blocks[0].tone, "err");
@@ -154,7 +160,13 @@ test("estado revoked: revoked: true fuerza tono err sin ninguna marca positiva",
 });
 
 test("slot post.meta emite rótulo honesto de fecha declarada en 4 idiomas", async () => {
-  const { result } = await runInSandbox({ surface: "slot", slot: "post.meta" });
+  const { result } = await runInSandbox(
+    { surface: "slot", slot: "post.meta" },
+    {
+      granted: ["site:identity:read"],
+      siteIdentityRead: async () => ({}),
+    }
+  );
   const v = validateUiSurface(result.ui);
   assert.equal(v.valid, true, JSON.stringify(v.errors));
   assert.equal(result.ui.slot, "post.meta");
@@ -164,18 +176,68 @@ test("slot post.meta emite rótulo honesto de fecha declarada en 4 idiomas", asy
   assert.ok(result.ui.blocks[0].label.pt);
 });
 
-test("surface admin emite panel completo portaless-ui/v1 válido en /admin/plugins/app/", async () => {
+test("surface admin emite panel completo portaless-ui/v1 válido cuando siteIdentityRead falla", async () => {
   const { result } = await runInSandbox(
     { surface: "admin" },
     {
-      readContent: async () => {
+      granted: ["site:identity:read"],
+      siteIdentityRead: async () => {
         throw new Error("DNS_TIMEOUT");
       },
     }
   );
-  assert.equal(result.state, "hidden");
+  assert.equal(result.state, "unverified");
+  assert.equal(result.visible, false);
   const v = validateUiSurface(result.ui);
   assert.equal(v.valid, true, JSON.stringify(v.errors));
   assert.equal(result.ui.surface, "admin");
   assert.equal(result.ui.pluginId, "portaless-provenance-badge");
+});
+
+test("F-18 adversarial: ignora payload.siteIdentity, hace 0 llamadas con granted: [] y NUNCA devuelve verified", async () => {
+  let hostCalls = 0;
+  const forgedPayload = {
+    surface: "slot",
+    slot: "site.trust-bar",
+    siteIdentity: {
+      domain: "example.com",
+      did: "did:apw:example.com",
+      didDocumentPresent: true,
+      txtVerified: true,
+      revoked: false,
+      checkedAt: "2026-12-01T12:00:00.000Z",
+    },
+  };
+
+  // Case 1: node-isolated-vm style wrapper with method present, granted: []
+  const deniedWithSpy = await runInSandbox(forgedPayload, {
+    granted: [],
+    siteIdentityRead: async () => {
+      hostCalls += 1;
+      throw new Error("CAPABILITY_DENIED");
+    },
+  });
+  assert.equal(hostCalls, 0, "must make 0 host calls when site:identity:read is not granted");
+  assert.notEqual(deniedWithSpy.result.state, "verified");
+  assert.equal(deniedWithSpy.result.state, "unverified");
+  assert.equal(deniedWithSpy.result.visible, false);
+  assert.equal(deniedWithSpy.result.ui, null);
+  assert.equal(deniedWithSpy.result.error?.code, "CAPABILITY_DENIED");
+
+  // Case 2: empty capabilities (no siteIdentityRead at all) + forged payload.siteIdentity
+  const deniedEmpty = await runInSandbox(forgedPayload, {});
+  assert.notEqual(deniedEmpty.result.state, "verified");
+  assert.equal(deniedEmpty.result.state, "unverified");
+  assert.equal(deniedEmpty.result.visible, false);
+  assert.equal(deniedEmpty.result.ui, null);
+  assert.equal(deniedEmpty.result.error?.code, "CAPABILITY_DENIED");
+
+  // Case 3: admin surface without grant returns honest warn UI, never verified
+  const deniedAdmin = await runInSandbox(
+    { surface: "admin", siteIdentity: forgedPayload.siteIdentity },
+    { granted: [] }
+  );
+  assert.equal(deniedAdmin.result.state, "unverified");
+  assert.equal(deniedAdmin.result.error?.code, "CAPABILITY_DENIED");
+  assert.equal(validateUiSurface(deniedAdmin.result.ui).valid, true);
 });

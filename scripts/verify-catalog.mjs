@@ -34,11 +34,10 @@ const ROOT = resolve(__dirname, "..");
 const MAX_INDEX_BYTES = 512 * 1024;
 const EXPECTED_REPO_ID = "portaless-applins";
 const EXPECTED_DOWNLOAD_PREFIX = "https://geroiloyola.github.io/portaless-applins/packages/";
-// Core version the catalog targets. Raised to 2.4.2 for the
-// portaless-provenance-badge Applin (engines ">=2.4.2", site:identity:read);
-// the existing Applins (engines ">=1.3.0", "^2.3.7", ">=2.4.0") remain
-// compatible.
-const CORE_TARGET_VERSION = "2.4.2";
+// Core version the catalog targets. Compatible with all 5 official Applins
+// (engines ">=1.3.0", "^2.3.7", ">=2.4.0", ">=2.4.2").
+const CORE_TARGET_VERSION = "2.4.3";
+const REVOCATIONS_SCHEMA = "portaless-applins-revocations/v1";
 
 const FORBIDDEN_SECRET_PATTERNS = [
   ["ed25519", "PrivateKey"].join(""),
@@ -61,6 +60,9 @@ function fail(message) {
  */
 function verifyTarballAgainstSignature(tarballPath, diskSig, entryId) {
   const signed = new Map(diskSig.files.map((f) => [f.path, f.sha256]));
+  if (!signed.has("manifest.json")) {
+    fail(`Signature for ${entryId} is missing mandatory "manifest.json" entry in files[].`);
+  }
   const tmp = mkdtempSync(join(tmpdir(), "portaless-catalog-verify-"));
   try {
     execFileSync("tar", ["-xzf", tarballPath, "-C", tmp]);
@@ -126,6 +128,129 @@ function scanTreeForSecrets(dir) {
   }
 }
 
+/**
+ * F-22: Validates public/revocations.json, checks every historical archive in
+ * public/packages/<id>/<version>/, and fails closed if any previously published
+ * tarball from git history was silently deleted from disk.
+ */
+async function verifyImmutableHistoryAndRevocations(publisher, activeVersionsById) {
+  const revocationsPath = join(ROOT, "public", "revocations.json");
+  if (!existsSync(revocationsPath)) {
+    fail("F-22: missing public/revocations.json");
+  }
+  const revDoc = JSON.parse(readFileSync(revocationsPath, "utf8"));
+  if (revDoc.schema !== REVOCATIONS_SCHEMA) {
+    fail(`F-22: unexpected revocations schema: ${String(revDoc.schema)}`);
+  }
+  if (revDoc.repoId !== EXPECTED_REPO_ID || revDoc.publisherDid !== publisher.did) {
+    fail("F-22: revocations.json repoId/publisherDid does not match public/publisher.json");
+  }
+  if (!Array.isArray(revDoc.revocations)) {
+    fail("F-22: revocations.json must contain a revocations array");
+  }
+
+  const revokedSet = new Set();
+  for (const item of revDoc.revocations) {
+    if (
+      !item ||
+      typeof item !== "object" ||
+      typeof item.id !== "string" ||
+      !item.id.trim() ||
+      typeof item.version !== "string" ||
+      !item.version.trim() ||
+      typeof item.revokedAt !== "string" ||
+      Number.isNaN(Date.parse(item.revokedAt)) ||
+      typeof item.reason !== "string" ||
+      item.reason.trim().length < 8 ||
+      typeof item.supersededBy !== "string" ||
+      !item.supersededBy.trim() ||
+      item.supersededBy === item.version
+    ) {
+      fail(`F-22: invalid revocation entry: ${JSON.stringify(item)}`);
+    }
+    const key = `${item.id}@${item.version}`;
+    if (revokedSet.has(key)) {
+      fail(`F-22: duplicate revocation entry for ${key}`);
+    }
+    revokedSet.add(key);
+    const activeVersion = activeVersionsById.get(item.id);
+    if (activeVersion && activeVersion === item.version) {
+      fail(`F-22: active catalog version ${key} is also listed as revoked`);
+    }
+  }
+
+  // Verify every version directory present on disk under public/packages/
+  const packagesRoot = join(ROOT, "public", "packages");
+  let historicalCount = 0;
+  for (const pkgEntry of readdirSync(packagesRoot, { withFileTypes: true })) {
+    if (!pkgEntry.isDirectory()) continue;
+    const pkgId = pkgEntry.name;
+    const pkgDir = join(packagesRoot, pkgId);
+    for (const verEntry of readdirSync(pkgDir, { withFileTypes: true })) {
+      if (!verEntry.isDirectory()) continue;
+      const version = verEntry.name;
+      const verDir = join(pkgDir, version);
+      const tarPath = join(verDir, `${pkgId}-${version}.tar.gz`);
+      const sigPath = join(verDir, "plugin-signature.json");
+      if (!existsSync(tarPath) || !statSync(tarPath).isFile() || statSync(tarPath).size === 0) {
+        fail(`F-22: missing or empty tarball for ${pkgId}@${version}`);
+      }
+      if (!existsSync(sigPath) || !statSync(sigPath).isFile()) {
+        fail(`F-22: missing plugin-signature.json for ${pkgId}@${version}`);
+      }
+      const sig = JSON.parse(readFileSync(sigPath, "utf8"));
+      const sigCheck = await verifyPluginSignatureV2(sig, {
+        expectedPublisherDid: publisher.did,
+        expectedFingerprint: publisher.fingerprint,
+      });
+      if (!sigCheck.ok) {
+        fail(`F-22: historical signature invalid for ${pkgId}@${version}: ${sigCheck.reason}`);
+      }
+      verifyTarballAgainstSignature(tarPath, sig, `${pkgId}@${version}`);
+      historicalCount += 1;
+
+      const activeVersion = activeVersionsById.get(pkgId);
+      if (activeVersion !== version && !revokedSet.has(`${pkgId}@${version}`)) {
+        fail(
+          `F-22: superseded version ${pkgId}@${version} is on disk but not documented in public/revocations.json`
+        );
+      }
+    }
+  }
+
+  // Git-history immutability guard: fail if any tarball ever published under
+  // public/packages/<id>/<version>/ was silently deleted from the tree.
+  if (existsSync(join(ROOT, ".git"))) {
+    let addedList = "";
+    try {
+      addedList = execFileSync(
+        "git",
+        ["log", "--diff-filter=A", "--name-only", "--pretty=format:", "--", "public/packages"],
+        { cwd: ROOT, encoding: "utf8" }
+      );
+    } catch {
+      addedList = "";
+    }
+    const historicalPaths = new Set(
+      addedList
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => /^public\/packages\/[^/]+\/[^/]+\/.+\.(tar\.gz|json)$/.test(line))
+    );
+    for (const relPath of historicalPaths) {
+      const fullPath = join(ROOT, relPath);
+      if (!existsSync(fullPath)) {
+        fail(
+          `F-22: previously published immutable artifact was deleted from tree: ${relPath}. ` +
+            `Restore it and document supersession in public/revocations.json instead of deleting.`
+        );
+      }
+    }
+  }
+
+  return { historicalCount, revocationsCount: revokedSet.size };
+}
+
 async function main() {
   // 1. Secret & symlink hygiene scan
   scanTreeForSecrets(ROOT);
@@ -181,6 +306,8 @@ async function main() {
     fail(`verifyApplinsIndexV1 failed: ${JSON.stringify(indexResult)}`);
   }
 
+  const activeVersionsById = new Map();
+
   // 4. Per-entry artifact, signature, file hash, and manifest checks
   for (const entry of index.applins) {
     if ("latestVersion" in entry) {
@@ -192,6 +319,7 @@ async function main() {
     if (typeof entry.downloadUrl !== "string" || !entry.downloadUrl.startsWith(EXPECTED_DOWNLOAD_PREFIX)) {
       fail(`Entry "${entry.id}" has unexpected downloadUrl: ${String(entry.downloadUrl)}`);
     }
+    activeVersionsById.set(entry.id, entry.version);
 
     const relPkgPath = entry.downloadUrl.slice(EXPECTED_DOWNLOAD_PREFIX.length);
     if (relPkgPath.includes("..") || relPkgPath.startsWith("/")) {
@@ -248,6 +376,9 @@ async function main() {
     }
   }
 
+  // 5. F-22: immutable historical archives + explicit revocations.json
+  const archiveStats = await verifyImmutableHistoryAndRevocations(publisher, activeVersionsById);
+
   process.stdout.write(
     `${JSON.stringify(
       {
@@ -258,6 +389,8 @@ async function main() {
         fingerprint: publisher.fingerprint,
         indexBytes: indexStat.size,
         validEntries: indexResult.validEntries,
+        archivedReleasesVerified: archiveStats.historicalCount,
+        revocationsCount: archiveStats.revocationsCount,
       },
       null,
       2

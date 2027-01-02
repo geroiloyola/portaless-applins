@@ -1,7 +1,7 @@
 {
   "id": "portaless-provenance-badge",
   "name": "Portaless Provenance Badge",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "entry": "index.js",
   "runtime": "javascript",
   "description": "Insignia pública y guía humana de identidad criptográfica del sitio (did:apw + DNS _apw) renderizada vía portaless-ui/v1.",

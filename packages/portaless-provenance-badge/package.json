@@ -1,6 +1,6 @@
 {
   "name": "portaless-provenance-badge",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Third-party MIT Applin for Portaless: public cryptographic site identity badge (did:apw + DNS _apw), non-technical verification guide, and admin diagnostics via portaless-ui/v1.",
   "license": "MIT",

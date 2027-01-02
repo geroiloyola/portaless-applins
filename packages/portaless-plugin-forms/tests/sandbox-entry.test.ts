@@ -155,16 +155,20 @@ describe("sandbox entry (node-isolated-vm wrapper exacto) — dist/plugin-entry.
     }
   });
 
-  it("sin capacidades storage el modo admin falla closed (ForbiddenError)", async () => {
+  it("sin capacidades storage el modo admin falla closed devolviendo CAPABILITY_DENIED + UI honesta", async () => {
     const dir = extractPublishedTarball();
     try {
       const entryCode = fs.readFileSync(path.join(dir, "dist", "plugin-entry.js"), "utf8");
-      await expect(
-        runEntryInWrapper(entryCode, {
-          payload: { action: "renderUiSurface", view: "admin" },
-          capabilities: {},
-        })
-      ).rejects.toThrow(/storage:read/);
+      const { result } = await runEntryInWrapper(entryCode, {
+        payload: { action: "renderUiSurface", view: "admin" },
+        capabilities: {},
+      });
+      const res = result as { ok: boolean; statusCode: number; error: { code: string; capability: string }; ui: unknown };
+      expect(res.ok).toBe(false);
+      expect(res.statusCode).toBe(403);
+      expect(res.error.code).toBe("CAPABILITY_DENIED");
+      expect(res.error.capability).toBe("storage:read");
+      expect(validateUiSurface(res.ui).valid).toBe(true);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -307,5 +311,69 @@ describe("F-07/F-12: acciones de consola admin (dist/plugin-entry.js, wrapper li
     const res = result as { statusCode: number; submission: { status: string } };
     expect(res.statusCode).toBe(200);
     expect(res.submission.status).toBe("read");
+  });
+
+  it("F-12 adversarial: con wrapper estilo node-isolated-vm (métodos presentes que cuentan llamadas, granted: []) hace exactamente 0 llamadas al puente y devuelve CAPABILITY_DENIED", async () => {
+    let readCalls = 0;
+    let writeCalls = 0;
+    const isolatedVmStyleCaps = {
+      granted: [] as string[],
+      storageRead: async () => {
+        readCalls += 1;
+        throw new Error("Host bridge denied storage:read");
+      },
+      storageWrite: async () => {
+        writeCalls += 1;
+        throw new Error("Host bridge denied storage:write");
+      },
+    };
+
+    const adminRes = await runEntryInWrapper(workingTreeEntryCode(), {
+      payload: { action: "renderUiSurface", view: "admin" },
+      capabilities: isolatedVmStyleCaps,
+    });
+    const adminBody = adminRes.result as {
+      ok: boolean;
+      statusCode: number;
+      error: { code: string; capability: string };
+      ui: unknown;
+    };
+    expect(readCalls).toBe(0);
+    expect(writeCalls).toBe(0);
+    expect(adminBody.ok).toBe(false);
+    expect(adminBody.statusCode).toBe(403);
+    expect(adminBody.error.code).toBe("CAPABILITY_DENIED");
+    expect(adminBody.error.capability).toBe("storage:read");
+    expect(validateUiSurface(adminBody.ui).valid).toBe(true);
+
+    // Con solo storage:read concedido, submitForm no invoca storageWrite (0 llamadas write)
+    let writeOnlyCalls = 0;
+    const readOnlyCaps = {
+      granted: ["storage:read"],
+      storageRead: async () => [],
+      storageWrite: async () => {
+        writeOnlyCalls += 1;
+        throw new Error("Host bridge denied storage:write");
+      },
+    };
+    const submitRes = await runEntryInWrapper(workingTreeEntryCode(), {
+      payload: {
+        action: "submitForm",
+        input: {
+          formId: "contact-us",
+          name: "Alan Turing",
+          email: "alan@example.com",
+          message: "Sin permiso de escritura",
+          elapsedMs: 5000,
+        },
+      },
+      capabilities: readOnlyCaps,
+    });
+    const submitBody = submitRes.result as { ok: boolean; statusCode: number; error: { code: string; capability: string } };
+    expect(writeOnlyCalls).toBe(0);
+    expect(submitBody.ok).toBe(false);
+    expect(submitBody.statusCode).toBe(403);
+    expect(submitBody.error.code).toBe("CAPABILITY_DENIED");
+    expect(submitBody.error.capability).toBe("storage:write");
   });
 });

@@ -29,6 +29,15 @@ export class ForbiddenError extends Error {
         this.name = "ForbiddenError";
     }
 }
+export class CapabilityDeniedError extends ForbiddenError {
+    code = "CAPABILITY_DENIED";
+    capability;
+    constructor(capability, message) {
+        super(message ?? `Capacidad requerida no concedida: "${capability}".`);
+        this.name = "CapabilityDeniedError";
+        this.capability = capability;
+    }
+}
 export class InvalidTransitionError extends Error {
     statusCode = 409;
     constructor(message) {
@@ -277,10 +286,10 @@ export function exportSubmissionsToCsv(submissions) {
  */
 export function renderFormContract(options) {
     const formId = stripControlChars(options.formId).trim();
-    if (!formId || !KEBAB_CASE_RE.test(formId)) {
+    if (!formId || formId.length > MAX_FORM_ID_LEN || !KEBAB_CASE_RE.test(formId)) {
         throw new Error('renderFormContract requiere un "formId" válido en kebab-case.');
     }
-    const action = stripControlChars(options.action).trim();
+    const action = stripControlChars(options.action ?? "/api/forms/submit").trim();
     if (!action || /^\s*javascript:/i.test(action)) {
         throw new Error('renderFormContract requiere un "action" seguro.');
     }
@@ -335,14 +344,16 @@ const UI_SHORT_TEXT_MAX = 160;
 const UI_STRING_MAX = 1000;
 /** portaless-ui/v1 max table rows (SDK UI_LIMITS.maxTableRows). */
 const UI_MAX_TABLE_ROWS = 100;
-const FORBIDDEN_UI_ACTION_SCHEMES = ["http:", "javascript:", "data:", "vbscript:", "file:", "blob:"];
+const FORBIDDEN_UI_ACTION_SCHEMES = ["http:", "https:", "javascript:", "data:", "vbscript:", "file:", "blob:"];
 /**
- * Local pure mirror of the SDK `isSafeUiHref` rule for form `action` URLs:
- * https:// without credentials, or a single-/ relative path. No `new URL`
- * (not guaranteed inside the isolated-vm sandbox); string checks only.
+ * Local pure mirror of SDK v0.3.2 `isSafeUiFormAction` fail-closed default
+ * (F-08): this Applin declares `egress: none` (no `network:fetch`), so form
+ * actions MUST be same-origin single-`/` relative paths (e.g.
+ * `/api/forms/submit`), bounded to `UI_STRING_MAX`, with zero spaces, control
+ * characters, backslashes, or protocol-relative `//` prefixes.
  */
 export function isSafeFormsUiAction(value) {
-    if (typeof value !== "string" || value.length === 0)
+    if (typeof value !== "string" || value.length === 0 || value.length > UI_STRING_MAX)
         return false;
     // Control chars, spaces and backslashes are never allowed.
     if (/[\u0000-\u0020\u007f-\u009f\\]/.test(value))
@@ -352,16 +363,10 @@ export function isSafeFormsUiAction(value) {
         if (lower.startsWith(scheme))
             return false;
     }
-    if (value.startsWith("/")) {
-        // Single-/ relative path; reject protocol-relative //evil.com.
-        return !value.startsWith("//");
-    }
-    if (!lower.startsWith("https://"))
+    if (!value.startsWith("/") || value.startsWith("//")) {
         return false;
-    const authority = value.slice("https://".length).split(/[/?#]/)[0];
-    if (!authority || authority.includes("@"))
-        return false; // no user:pass@
-    return /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(authority);
+    }
+    return true;
 }
 /** Defensive table-cell normalizer: no control chars, bounded length. */
 function uiCell(value) {
@@ -372,7 +377,8 @@ function uiCell(value) {
  * Builds the public `portaless-ui/v1` surface (slot `post.footer`) for a form,
  * mapping `FormContractOptions`. Emits a single declarative `form` block with
  * localized labels in en/es/zh/pt. Never uses `actionId` (forbidden in slot
- * surfaces); `action` must be https:// or a single-/ relative path.
+ * surfaces); `action` defaults to `/api/forms/submit` and MUST be a same-origin
+ * single-`/` relative path (F-08, `isSafeUiFormAction`).
  *
  * Honeypot note: `_hp` is not a valid portaless-ui/v1 identifier (identifiers
  * must start with [a-z0-9]), so the declarative surface uses the `website`
@@ -384,12 +390,12 @@ function uiCell(value) {
  */
 export function buildPublicFormUiSurface(options) {
     const formId = stripControlChars(options.formId).trim();
-    if (!formId || !KEBAB_CASE_RE.test(formId)) {
-        throw new Error('buildPublicFormUiSurface requiere un "formId" válido en kebab-case.');
+    if (!formId || formId.length > MAX_FORM_ID_LEN || !KEBAB_CASE_RE.test(formId)) {
+        throw new Error('buildPublicFormUiSurface requiere un "formId" válido en kebab-case (1..64 caracteres).');
     }
-    const action = stripControlChars(options.action).trim();
+    const action = stripControlChars(options.action ?? "/api/forms/submit").trim() || "/api/forms/submit";
     if (!isSafeFormsUiAction(action)) {
-        throw new Error('buildPublicFormUiSurface requiere un "action" https:// o ruta relativa segura.');
+        throw new Error('buildPublicFormUiSurface requiere un "action" same-origin relativo seguro (ej. /api/forms/submit).');
     }
     const includeSubject = options.includeSubject ?? true;
     const rawSubmitLabel = options.submitLabel?.trim() || "";
@@ -576,5 +582,31 @@ export function buildAdminInboxUiSurface(submissions, summary, options) {
         pluginId: "portaless-plugin-forms",
         title: L("Forms inbox", "Bandeja de formularios", "表单收件箱", "Caixa de formulários"),
         blocks,
+    };
+}
+/**
+ * Honest admin UI surface returned when a required capability (`storage:read`
+ * or `storage:write`) has not been granted in the Permissions Center (F-12).
+ */
+export function buildCapabilityDeniedUiSurface(capability) {
+    const safeCap = stripControlChars(capability).slice(0, 64) || "storage:read";
+    return {
+        schema: "portaless-ui/v1",
+        surface: "admin",
+        pluginId: "portaless-plugin-forms",
+        title: L("Forms inbox", "Bandeja de formularios", "表单收件箱", "Caixa de formulários"),
+        blocks: [
+            {
+                type: "heading",
+                level: 2,
+                text: L("Forms inbox", "Bandeja de formularios", "表单收件箱", "Caixa de formulários"),
+            },
+            {
+                type: "callout",
+                tone: "warn",
+                title: L("Permission required", "Permiso requerido", "需要权限", "Permissão necessária"),
+                body: L(`Grant "${safeCap}" in Permissions Center to use the Forms inbox.`, `Concede "${safeCap}" en el Centro de Permisos para usar la bandeja de formularios.`, `请在权限中心授予 "${safeCap}" 以使用表单收件箱。`, `Conceda "${safeCap}" na Central de Permissões para usar a caixa de formulários.`),
+            },
+        ],
     };
 }

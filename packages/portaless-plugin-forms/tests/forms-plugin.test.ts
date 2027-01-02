@@ -289,6 +289,42 @@ describe("handlePluginAction", () => {
     expect(csvRes.statusCode).toBe(200);
     expect(csvRes.csv).toContain("Alan Turing");
   });
+
+  it("F-08/Core parity: handleFormsPlugin desenvuelve el sobre { found, value } de capabilities.storageRead de Core", async () => {
+    const { handleFormsPlugin } = await import("../src/plugin-entry.js");
+    const store = new Map<string, unknown>();
+    const capabilities = {
+      granted: ["storage:read", "storage:write"],
+      storageRead: async ({ key }: { key: string }) =>
+        store.has(key) ? { found: true, key, value: store.get(key) } : { found: false, key, value: null },
+      storageWrite: async ({ key, value }: { key: string; value: unknown }) => {
+        store.set(key, value);
+        return { ok: true, key };
+      },
+    };
+    const sub1 = (await handleFormsPlugin(
+      {
+        action: "submitForm",
+        input: { formId: "contact", name: "Ada", email: "ada@example.org", message: "Primer envío" },
+      },
+      { capabilities }
+    )) as { statusCode: number; accepted: boolean };
+    expect(sub1.statusCode).toBe(201);
+    const sub2 = (await handleFormsPlugin(
+      {
+        action: "submitForm",
+        input: { formId: "contact", name: "Grace", email: "grace@example.org", message: "Segundo envío" },
+      },
+      { capabilities }
+    )) as { statusCode: number; accepted: boolean };
+    expect(sub2.statusCode).toBe(201);
+    const list = (await handleFormsPlugin(
+      { action: "listSubmissions", role: "admin" },
+      { capabilities }
+    )) as NormalizedSubmission[];
+    expect(list).toHaveLength(2);
+    expect(list.map((s) => s.name)).toEqual(["Ada", "Grace"]);
+  });
 });
 
 describe("Firma portaless-plugin-signature/v2 (binding de archivos) e higiene del repositorio", () => {

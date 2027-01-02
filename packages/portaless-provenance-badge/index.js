@@ -1,5 +1,5 @@
 /**
- * portaless-provenance-badge — Third-party MIT Applin (egress: none), v0.1.0.
+ * portaless-provenance-badge — Third-party MIT Applin (egress: none), v0.1.1.
  *
  * SANDBOX ENTRY CONTRACT: zero `import` and zero `export` statements. The
  * Portaless sandbox (node-isolated-vm) wraps this file inside:
@@ -296,7 +296,7 @@ function buildPublicSlotUi(slotId, state, snapshot, verifyDocsUrl) {
     };
   }
 
-  if (state === "hidden") {
+  if (state === "hidden" || state === "unverified") {
     return null;
   }
 
@@ -334,34 +334,72 @@ function buildPublicSlotUi(slotId, state, snapshot, verifyDocsUrl) {
   };
 }
 
-function buildAdminUi(state, snapshot, verifyDocsUrl) {
+function buildAdminUi(state, snapshot, verifyDocsUrl, errorCode) {
   const copy =
-    state === "hidden"
+    state === "unverified"
       ? {
-          tone: "neutral",
+          tone: "warn",
           badgeLabel: L(
-            "No public site identity configured",
-            "Sin identidad pública configurada",
-            "未配置公共站点身份",
-            "Nenhuma identidade pública configurada"
+            "Site identity unverified (permission or check unavailable)",
+            "Identidad no verificada (permiso o comprobación no disponible)",
+            "站点身份未验证（缺少权限或检查不可用）",
+            "Identidade não verificada (permissão ou verificação indisponível)"
           ),
-          title: L(
-            "Configure did:apw + did.json first",
-            "Configura primero did:apw + did.json",
-            "请先配置 did:apw 与 did.json",
-            "Configure primeiro did:apw + did.json"
-          ),
-          summaryBody: L(
-            "The public badge stays hidden (fail-closed) until the site has a valid DID and publishes /.well-known/did.json.",
-            "La insignia pública permanece oculta (fail-closed) hasta que el sitio tenga un DID válido y publique /.well-known/did.json.",
-            "在站点配置有效 DID 并发布 /.well-known/did.json 之前，公共徽章将保持隐藏。",
-            "O selo público permanece oculto (fail-closed) até que o site tenha um DID válido e publique /.well-known/did.json."
-          ),
+          title:
+            errorCode === "CAPABILITY_DENIED"
+              ? L(
+                  'Grant "site:identity:read" in Permissions Center',
+                  'Concede "site:identity:read" en el Centro de Permisos',
+                  '请在权限中心授予 "site:identity:read"',
+                  'Conceda "site:identity:read" na Central de Permissões'
+                )
+              : L(
+                  "Site identity check failed (fail-closed)",
+                  "La comprobación de identidad falló (fail-closed)",
+                  "站点身份检查失败（默认拒绝）",
+                  "Falha na verificação de identidade (fail-closed)"
+                ),
+          summaryBody:
+            errorCode === "CAPABILITY_DENIED"
+              ? L(
+                  'This Applin only trusts snapshots returned by the host capability "site:identity:read". Without that grant, the badge remains unverified and hidden.',
+                  'Esta Applin solo confía en snapshots devueltos por la capacidad "site:identity:read" del host. Sin ese permiso, la insignia permanece sin verificar y oculta.',
+                  '此 Applin 仅信任宿主能力 "site:identity:read" 返回的快照。未授予该权限时，徽章保持未验证并隐藏。',
+                  'Este Applin confia apenas em snapshots retornados pela capacidade "site:identity:read" do host. Sem essa permissão, o selo permanece não verificado e oculto.'
+                )
+              : L(
+                  "The host identity snapshot could not be read. The public badge stays hidden (fail-closed) and never claims verified status.",
+                  "No se pudo leer el snapshot de identidad del host. La insignia pública permanece oculta (fail-closed) y nunca afirma estado verificado.",
+                  "无法读取宿主身份快照。公共徽章保持隐藏，绝不声称已验证。",
+                  "Não foi possível ler o snapshot de identidade do host. O selo público permanece oculto (fail-closed) e nunca declara verificado."
+                ),
         }
-      : buildStateCopy(state, snapshot);
+      : state === "hidden"
+        ? {
+            tone: "neutral",
+            badgeLabel: L(
+              "No public site identity configured",
+              "Sin identidad pública configurada",
+              "未配置公共站点身份",
+              "Nenhuma identidade pública configurada"
+            ),
+            title: L(
+              "Configure did:apw + did.json first",
+              "Configura primero did:apw + did.json",
+              "请先配置 did:apw 与 did.json",
+              "Configure primeiro did:apw + did.json"
+            ),
+            summaryBody: L(
+              "The public badge stays hidden (fail-closed) until the site has a valid DID and publishes /.well-known/did.json.",
+              "La insignia pública permanece oculta (fail-closed) hasta que el sitio tenga un DID válido y publique /.well-known/did.json.",
+              "在站点配置有效 DID 并发布 /.well-known/did.json 之前，公共徽章将保持隐藏。",
+              "O selo público permanece oculto (fail-closed) até que o site tenha um DID válido e publique /.well-known/did.json."
+            ),
+          }
+        : buildStateCopy(state, snapshot);
 
   const guideBlocks =
-    state === "hidden"
+    state === "hidden" || state === "unverified"
       ? []
       : [
           {
@@ -450,25 +488,61 @@ function buildAdminUi(state, snapshot, verifyDocsUrl) {
   };
 }
 
-async function resolveSnapshot(p, caps) {
-  if (p.siteIdentity && typeof p.siteIdentity === "object") {
-    return normalizeSnapshot(p.siteIdentity);
+function getExplicitGrantedCapabilities(caps) {
+  if (!caps || typeof caps !== "object") return null;
+  if (Array.isArray(caps.granted)) {
+    return caps.granted.filter((id) => typeof id === "string");
   }
-  if (typeof caps.siteIdentityRead === "function") {
-    try {
-      return normalizeSnapshot(await caps.siteIdentityRead({}));
-    } catch {
-      return normalizeSnapshot({});
-    }
+  if (Array.isArray(caps.grantedCapabilities)) {
+    return caps.grantedCapabilities.filter((id) => typeof id === "string");
   }
-  if (typeof caps.readContent === "function") {
-    try {
-      return normalizeSnapshot(await caps.readContent({ resource: "site-identity" }));
-    } catch {
-      return normalizeSnapshot({});
-    }
+  return null;
+}
+
+function isCapabilityDeniedError(err) {
+  if (err && typeof err === "object") {
+    const code = err.code ?? err.statusCode ?? err.status;
+    if (code === "CAPABILITY_DENIED" || code === "capability_denied") return true;
   }
-  return normalizeSnapshot({});
+  const msg = err && typeof err.message === "string" ? err.message : String(err ?? "");
+  return /CAPABILITY_DENIED|capability[ _-]?denied|no concedida|not[ _-]?granted/i.test(msg);
+}
+
+/**
+ * F-18: the ONLY authorized source of site identity data is the host's
+ * `capabilities.siteIdentityRead()` bridge after verifying `"site:identity:read"`
+ * is granted. Caller-supplied `payload.siteIdentity` is NEVER trusted.
+ */
+async function resolveSnapshot(caps) {
+  const explicitGranted = getExplicitGrantedCapabilities(caps);
+  if (explicitGranted !== null && !explicitGranted.includes("site:identity:read")) {
+    return {
+      ok: false,
+      errorCode: "CAPABILITY_DENIED",
+      snapshot: normalizeSnapshot({}),
+    };
+  }
+  if (!caps || typeof caps.siteIdentityRead !== "function") {
+    return {
+      ok: false,
+      errorCode: "CAPABILITY_DENIED",
+      snapshot: normalizeSnapshot({}),
+    };
+  }
+  try {
+    const raw = await caps.siteIdentityRead({});
+    return {
+      ok: true,
+      errorCode: null,
+      snapshot: normalizeSnapshot(raw),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      errorCode: isCapabilityDeniedError(err) ? "CAPABILITY_DENIED" : "IDENTITY_READ_FAILED",
+      snapshot: normalizeSnapshot({}),
+    };
+  }
 }
 
 async function main() {
@@ -478,24 +552,38 @@ async function main() {
       : {};
   const caps = typeof capabilities !== "undefined" && capabilities ? capabilities : {};
 
-  const snapshot = await resolveSnapshot(p, caps);
-  const state = evaluateBadgeState(snapshot);
   const requestedSurface = p.surface === "slot" ? "slot" : "admin";
   const slotId = ALLOWED_PUBLIC_SLOTS.has(p.slot) ? p.slot : "site.trust-bar";
   const verifyDocsUrl = cleanStr(p.verifyDocsUrl, 512);
 
+  const resolved = await resolveSnapshot(caps);
+  const snapshot = resolved.snapshot;
+  const state = resolved.ok ? evaluateBadgeState(snapshot) : "unverified";
+
   const ui =
     requestedSurface === "slot"
       ? buildPublicSlotUi(slotId, state, snapshot, verifyDocsUrl)
-      : buildAdminUi(state, snapshot, verifyDocsUrl);
+      : buildAdminUi(state, snapshot, verifyDocsUrl, resolved.errorCode);
 
-  return {
+  const visible =
+    requestedSurface === "slot" && slotId === "post.meta"
+      ? true
+      : state !== "hidden" && state !== "unverified";
+
+  const out = {
     schema: REPORT_SCHEMA,
     state,
-    visible: state !== "hidden",
+    visible,
     snapshot,
     ui,
   };
+  if (!resolved.ok) {
+    out.error = {
+      code: resolved.errorCode,
+      capability: "site:identity:read",
+    };
+  }
+  return out;
 }
 
 return main();

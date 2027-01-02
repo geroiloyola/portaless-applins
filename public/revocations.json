@@ -1,0 +1,64 @@
+{
+  "schema": "portaless-applins-revocations/v1",
+  "repoId": "portaless-applins",
+  "publisherDid": "did:key:z6MknibY3iSEvSVBheenayX18xrx2zvQrEM67XL5XP1TV1Ew",
+  "policy": "immutable-archive-with-explicit-revocations",
+  "revocations": [
+    {
+      "id": "portaless-reading-badge",
+      "version": "1.0.0",
+      "revokedAt": "2026-12-31T00:00:00.000Z",
+      "reason": "Superseded by 1.1.0 with sandbox-safe classic entry (0 import/export) and portaless-ui/v1 surface.",
+      "supersededBy": "1.1.0"
+    },
+    {
+      "id": "portaless-plugin-forms",
+      "version": "0.1.0",
+      "revokedAt": "2026-12-31T00:00:00.000Z",
+      "reason": "Superseded by 0.2.x with sandbox-safe classic entry and portaless-ui/v1 surfaces.",
+      "supersededBy": "0.2.2"
+    },
+    {
+      "id": "portaless-plugin-forms",
+      "version": "0.2.0",
+      "revokedAt": "2026-12-31T13:47:00.000Z",
+      "reason": "Superseded by 0.2.1/0.2.2: F-07 inbox id propagation, F-08 same-origin form action, F-12 explicit capability grants.",
+      "supersededBy": "0.2.2"
+    },
+    {
+      "id": "portaless-plugin-forms",
+      "version": "0.2.1",
+      "revokedAt": "2027-01-01T23:55:00.000Z",
+      "reason": "Superseded by 0.2.2: F-08 same-origin form action enforcement and F-12 explicit capabilities.granted check (0 host calls when denied).",
+      "supersededBy": "0.2.2"
+    },
+    {
+      "id": "portaless-provenance-audit",
+      "version": "0.1.0",
+      "revokedAt": "2026-12-31T00:00:00.000Z",
+      "reason": "Superseded by 0.2.x with sandbox-safe entry and portaless-ui/v1 admin report.",
+      "supersededBy": "0.2.1"
+    },
+    {
+      "id": "portaless-provenance-audit",
+      "version": "0.2.0",
+      "revokedAt": "2026-12-31T13:47:00.000Z",
+      "reason": "Superseded by 0.2.1: F-10 UTF-8 byte budget enforcement and F-11 truncation warning callout.",
+      "supersededBy": "0.2.1"
+    },
+    {
+      "id": "portaless-ecom-offer",
+      "version": "0.1.0",
+      "revokedAt": "2026-12-31T13:47:00.000Z",
+      "reason": "Superseded by 0.1.1: F-06 nested { action, params } console dispatch and F-12 typed CAPABILITY_DENIED handling.",
+      "supersededBy": "0.1.1"
+    },
+    {
+      "id": "portaless-provenance-badge",
+      "version": "0.1.0",
+      "revokedAt": "2027-01-01T23:55:00.000Z",
+      "reason": "Security fix (F-18): 0.1.0 accepted caller-supplied payload.siteIdentity without site:identity:read grant. Superseded by 0.1.1.",
+      "supersededBy": "0.1.1"
+    }
+  ]
+}
